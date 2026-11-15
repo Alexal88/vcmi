@@ -247,7 +247,7 @@ void CIntObject::redraw()
 		else
 		{
 			// redraw() is reachable from the network thread, but the screen belongs to this one
-			if(!ENGINE->amIGuiThread())
+			if(!ENGINE->amIGuiThread() || ENGINE->windows().defersRedraw())
 			{
 				ENGINE->windows().requestRedraw(this);
 				return;

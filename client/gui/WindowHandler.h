@@ -25,6 +25,7 @@ class WindowHandler
 	std::shared_ptr<IShowActivatable> overlay;
 
 	bool totalRedrawRequested = false;
+	unsigned redrawBatchDepth = 0;
 
 	/// Objects whose redraw() arrived from a thread that may not draw, repainted at the start of
 	/// the next frame. No extra drawing - the software path would have redrawn them right away.
@@ -42,6 +43,18 @@ class WindowHandler
 	void simpleRedrawImpl();
 
 public:
+	/// Callback-scoped coalescing. The outermost scope only schedules a frame;
+	/// widgets may be transparent or overdraw their bounds, so composition stays whole-stack.
+	class RedrawBatch
+	{
+		WindowHandler & owner;
+	public:
+		explicit RedrawBatch(WindowHandler & owner) : owner(owner) { ++owner.redrawBatchDepth; }
+		~RedrawBatch() { --owner.redrawBatchDepth; }
+		RedrawBatch(const RedrawBatch &) = delete;
+		RedrawBatch & operator=(const RedrawBatch &) = delete;
+	};
+	bool defersRedraw() const { return redrawBatchDepth != 0; }
 	/// forces total redraw (using showAll), sets a flag, method gets called at the end of the rendering
 	void totalRedraw();
 

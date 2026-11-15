@@ -133,10 +133,9 @@ void WindowHandler::processPendingRedraws()
 	if(pending.empty())
 		return;
 
-	Canvas target = ENGINE->screenHandler().getScreenCanvas();
-
-	for(CIntObject * object : pending)
-		object->showAll(target);
+	// A widget's declared rectangle is not an opaque clipping contract. Rebuild
+	// the composition once rather than blending an overlay over stale pixels twice.
+	totalRedraw();
 }
 
 void WindowHandler::totalRedrawImpl()
@@ -156,12 +155,12 @@ void WindowHandler::simpleRedraw()
 {
 	processPendingRedraws();
 
-	if (totalRedrawRequested)
+	// Consume before painting: an invalidation raised by paint belongs to the next frame.
+	if (std::exchange(totalRedrawRequested, false))
 		totalRedrawImpl();
 	else
 		simpleRedrawImpl();
 
-	totalRedrawRequested = false;
 }
 
 void WindowHandler::simpleRedrawImpl()

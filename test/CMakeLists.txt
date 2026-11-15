@@ -322,6 +322,22 @@ vcmi_set_output_dir(vcmitest "")
 
 enable_pch(vcmitest)
 
+if(ENABLE_CLIENT)
+	add_executable(vcmiclienttest
+		ClientTestMain.cpp
+		CVcmiTestConfig.cpp
+		gui/LocalizedRedrawTest.cpp
+	)
+	target_include_directories(vcmiclienttest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+	target_link_libraries(vcmiclienttest PRIVATE gtest gmock vcmiclientcommon)
+	vcmi_set_output_dir(vcmiclienttest "")
+	add_test(NAME client-rendering COMMAND vcmiclienttest)
+	set_tests_properties(client-rendering PROPERTIES
+		WORKING_DIRECTORY "${CMAKE_BINARY_DIR}/bin/"
+		ENVIRONMENT "SDL_VIDEODRIVER=dummy;SDL_AUDIODRIVER=dummy"
+	)
+endif()
+
 file (GLOB_RECURSE testdata "testdata/*.*")
 foreach(resource ${testdata})
 	get_filename_component(filename ${resource} NAME)
