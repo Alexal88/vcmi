@@ -59,7 +59,9 @@ TEST(ScaledCanvasBlendTest, MetalRenderTargetPreservesLabelsAndClearsScaledTrans
 	ASSERT_EQ(resources.renderer(), nullptr);
 	const char * videoDriverOverride = SDL_getenv("SDL_VIDEODRIVER");
 	if(videoDriverOverride)
+	{
 		ASSERT_STREQ(videoDriverOverride, "cocoa") << "Set SDL_VIDEODRIVER=cocoa for the opt-in GPU check";
+	}
 	const char * previousVideoHintValue = SDL_GetHint(SDL_HINT_VIDEO_DRIVER);
 	const std::optional<std::string> previousVideoHint = previousVideoHintValue ? std::optional<std::string>(previousVideoHintValue) : std::nullopt;
 

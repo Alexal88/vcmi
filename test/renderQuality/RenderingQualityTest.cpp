@@ -251,7 +251,9 @@ TEST_F(RenderingQualityTest, ThreadCpuClockIsMonotonicWhenSupported)
 	const auto before = Quality::threadCpuTime();
 	const auto after = Quality::threadCpuTime();
 	if(before && after)
+	{
 		EXPECT_GE(*after, *before);
+	}
 }
 
 TEST_F(RenderingQualityTest, ParsesOnlyThreeDocumentedModes)

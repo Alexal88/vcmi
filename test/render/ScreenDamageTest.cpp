@@ -55,8 +55,11 @@ TEST(ScreenDamageTest, EveryClippedWriteRemainsInsideTheUploadRegion)
 		}
 		const auto region = damage.consume();
 		for(int y = 0; y < 53; ++y) for(int x = 0; x < 71; ++x)
-			if(changed[y*71+x]) ASSERT_TRUE(region && x >= region->x && y >= region->y
-				&& x < region->x + region->w && y < region->y + region->h);
+			if(changed[y*71+x])
+			{
+				ASSERT_TRUE(region && x >= region->x && y >= region->y
+					&& x < region->x + region->w && y < region->y + region->h);
+			}
 	}
 }
 
