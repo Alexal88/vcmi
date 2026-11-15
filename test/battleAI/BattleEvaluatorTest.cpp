@@ -393,4 +393,47 @@ TEST_F(BattleEvaluatorSiegeTest, CannotBreachWallsUnderSpellLevelLimit)
 	decideSpell(ours);
 	EXPECT_FALSE(canBreachWalls);
 }
+
+class BattleEvaluatorCountTest : public BattleEvaluatorTest, public ::testing::WithParamInterface<int> {};
+
+TEST_P(BattleEvaluatorCountTest, RepeatedDecisionPreservesLiveBattleAndReportsCountCost)
+{
+	const int count = GetParam();
+	auto * ours = addStack(BattleSide::DEFENDER, creatureByName("core:behemoth"), BattleHex(12, 5), count);
+	auto * enemy = addStack(BattleSide::ATTACKER, creatureByName("core:griffin"), BattleHex(10, 5), count);
+	std::optional<BattleAction> reference;
+	for(int iteration = 0; iteration < 5; ++iteration)
+	{
+		callback = std::make_shared<CBattleCallback>(defenderSideHero->getOwner(), nullptr);
+		callback->onBattleStarted(battle());
+		const auto started = std::chrono::steady_clock::now();
+		BattleEvaluator evaluator(gameHandler, callback, ours, defenderSideHero->getOwner(),
+			BattleID(0), BattleSide::DEFENDER, 1.0f, 2);
+		const auto prepared = std::chrono::steady_clock::now();
+		const auto action = evaluator.selectStackAction(ours);
+		const auto completed = std::chrono::steady_clock::now();
+		RecordProperty("prepare_ns_" + std::to_string(iteration),
+			std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(prepared - started).count()));
+		RecordProperty("decision_ns_" + std::to_string(iteration),
+			std::to_string(std::chrono::duration_cast<std::chrono::nanoseconds>(completed - prepared).count()));
+		ASSERT_TRUE(action.isUnitAction());
+		EXPECT_EQ(ours->getCount(), count);
+		EXPECT_EQ(enemy->getCount(), count);
+		if(reference)
+		{
+			EXPECT_EQ(action.actionType, reference->actionType);
+			EXPECT_EQ(action.stackNumber, reference->stackNumber);
+			ASSERT_EQ(action.target.size(), reference->target.size());
+			for(size_t i=0; i<action.target.size(); ++i)
+			{
+				EXPECT_EQ(action.target[i].unitValue, reference->target[i].unitValue);
+				EXPECT_EQ(action.target[i].hexValue, reference->target[i].hexValue);
+			}
+		}
+		else reference = action;
+	}
+}
+
+INSTANTIATE_TEST_SUITE_P(StackHeadcount, BattleEvaluatorCountTest, ::testing::Values(30, 300, 3000));
+
 }
