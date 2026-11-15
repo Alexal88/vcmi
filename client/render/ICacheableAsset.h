@@ -15,8 +15,8 @@ class ICacheableAsset
 public:
 	virtual size_t bytesUsed() const = 0;
 
-	/// Frees whatever the asset can build again on demand. Called when a cache drops the asset
-	/// while another owner still holds it - without this, evicting only releases a pointer.
+	/// Frees backing data the asset can rebuild on demand. The owner must first establish
+	/// a safe lifetime boundary; renderer eviction preserves assets with live external pins.
 	/// Rendering thread only.
 	virtual void releaseMemory() {}
 

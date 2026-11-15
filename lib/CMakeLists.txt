@@ -369,6 +369,7 @@ set_source_files_properties(${CMAKE_BINARY_DIR}/Version.cpp
 )
 
 set(lib_HEADERS
+	memory/MemoryBudget.h
 	../include/vstd/CLoggerBase.h
 	../include/vstd/DateUtils.h
 	../include/vstd/StringUtils.h
