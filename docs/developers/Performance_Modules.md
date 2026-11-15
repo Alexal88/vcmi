@@ -20,6 +20,8 @@ save modification.
 | Session logs | Existing file-target setup | Preserve prior sessions; bounded POSIX archive retention, guarded append-only on Windows. |
 
 See the corresponding developer documents for owner contracts and focused tests.
+See [performance checks](Performance_Testing.md) for reproducible commands,
+platform coverage and the measurements required for performance claims.
 No new memory number is a universal process limit. Cache retention limits and OS
 headroom are different concepts. A pressure response cannot promise that arbitrary
 third-party allocations will never be terminated by the operating system.
@@ -51,8 +53,9 @@ root. Keep benchmark outputs, logs, maps, reports, screenshots, build trees and
 private game data out of source history. A protected real-data write-denial
 profile is useful as a second boundary on developer machines.
 
-Run the full core suite, both client suites, iOS launcher build/startup checks and
-native Windows/Linux CI before release. Software renderer-target tests exercise
+Run the full core suite, both client suites, iOS launcher build/startup checks,
+Windows builds and native Windows tests, and Linux CI before release. The current
+Windows CI matrix builds/packages; the CI test matrix is Linux-only. Software renderer-target tests exercise
 SDL3 composition but do not prove hardware GPU frame time. Host syntax tests do
 not prove UIKit visibility, old-iOS availability or watchdog acceptance. Physical
 device acceptance must preserve the user's original saves, settings and mods.
