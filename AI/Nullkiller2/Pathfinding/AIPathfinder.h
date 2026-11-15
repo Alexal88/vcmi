@@ -20,6 +20,12 @@ namespace NK2AI
 
 class Nullkiller;
 
+class DLL_LINKAGE PathfindingAllocationFailure : public std::bad_alloc
+{
+public:
+	const char * what() const noexcept override { return "AI pathfinding workspace allocation failed"; }
+};
+
 struct PathfinderSettings
 {
 	static constexpr uint8_t MaxTurnDistanceLimit = 255;

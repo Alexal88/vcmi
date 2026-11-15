@@ -89,6 +89,7 @@ bool AIPathfinder::calculatePathInfo(AIPath & path, const AIPathSummary & summar
 }
 
 void AIPathfinder::updatePaths(const HeroMap<HeroRole> & heroes, PathfinderSettings pathfinderSettings)
+try
 {
 	if(!storage)
 	{
@@ -159,6 +160,11 @@ void AIPathfinder::updatePaths(const HeroMap<HeroRole> & heroes, PathfinderSetti
 	} while(storage->increaseHeroChainTurnLimit());
 
 	logAi->trace("Recalculated paths in %ld ms", timeElapsed(start));
+}
+
+catch(const std::bad_alloc &)
+{
+	throw PathfindingAllocationFailure();
 }
 
 void AIPathfinder::updateGraphs(

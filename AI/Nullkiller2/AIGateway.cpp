@@ -8,6 +8,7 @@
  *
  */
 #include "StdInc.h"
+#include <cstdio>
 
 #include "../../lib/battle/CombatValue.h"
 #include "../../lib/CCreatureHandler.h"
@@ -868,38 +869,85 @@ bool AIGateway::makePossibleUpgrades(const CArmedInstance * obj)
 
 void AIGateway::makeTurn()
 {
+	bool endingTurn = false;
+	nullkiller->turnActionsStarted = false;
 	try
 	{
-		auto day = cc->getCalendar().getCurrentDay();
-		logAi->info("Player %d (%s) starting turn, day %d", playerID, playerID.toString(), day);
-
-		std::shared_lock gsLock(CGameState::mutex);
-		cheatMapReveal(nullkiller);
-		memorizeVisitableObjs(nullkiller->memory, nullkiller->dangerHitMap, playerID, cc);
-		memorizeRevisitableObjs(nullkiller->memory, playerID, cc);
-
-		const auto start = std::chrono::high_resolution_clock::now();
-		nullkiller->makeTurn();
-		saveOneWayPortalState();
-		const auto timeElapsedMs = timeElapsed(start);
-		if(timeElapsedMs > 5000)
-			logAi->warn("PERFORMANCE: NK2 makeTurn took %ld ms", timeElapsedMs);
-		else
-			logAi->info("PERFORMANCE: NK2 makeTurn took %ld ms", timeElapsedMs);
-
-		for (const auto *h : cc->getHeroesInfo())
+		for(int attempt = 0; attempt < 2; ++attempt)
 		{
-			if (h->movementPointsRemaining())
-				logAi->warn("Hero %s has %d MP left", h->getNameTextID(), h->movementPointsRemaining());
+			try
+			{
+				nullkiller->makingTurnInterruption.interruptionPoint();
+				std::shared_lock gsLock(CGameState::mutex);
+				auto day = cc->getCalendar().getCurrentDay();
+				logAi->info("Player %d (%s) starting turn, day %d", playerID, playerID.toString(), day);
+
+				if(attempt == 0)
+				{
+					if(day == 1 && nullkiller->isOpenMap())
+						nullkiller->turnActionsStarted = true;
+					cheatMapReveal(nullkiller);
+				}
+				memorizeVisitableObjs(nullkiller->memory, nullkiller->dangerHitMap, playerID, cc);
+				memorizeRevisitableObjs(nullkiller->memory, playerID, cc);
+
+				const auto start = std::chrono::high_resolution_clock::now();
+				nullkiller->makeTurn();
+				saveOneWayPortalState();
+				const auto timeElapsedMs = timeElapsed(start);
+				if(timeElapsedMs > 5000)
+					logAi->warn("PERFORMANCE: NK2 makeTurn took %ld ms", timeElapsedMs);
+				else
+					logAi->info("PERFORMANCE: NK2 makeTurn took %ld ms", timeElapsedMs);
+
+				for(const auto * hero : cc->getHeroesInfo())
+					if(hero->movementPointsRemaining())
+						logAi->warn("Hero %s has %d MP left", hero->getNameTextID(), hero->movementPointsRemaining());
+
+				endingTurn = true;
+				endTurn();
+				return;
+			}
+			catch(const PathfindingAllocationFailure & failure)
+			{
+				nullkiller->pathfinder->releaseWorkspace();
+				nullkiller->invalidatePathfinderData();
+				if(attempt == 0 && !nullkiller->turnActionsStarted)
+				{
+					logAi->warn("AI workspace allocation failed before actions; retrying planning once after releasing workspace.");
+					continue;
+				}
+				logAi->error("AI planning stopped without replay after workspace allocation failure: %s", failure.what());
+				break;
+			}
+			catch(const std::bad_alloc & failure)
+			{
+				logAi->error("AI planning stopped without replay after allocation failure: %s", failure.what());
+				break;
+			}
 		}
 
-		endTurn();
+		if(!endingTurn)
+		{
+			std::shared_lock gsLock(CGameState::mutex);
+			waitTillFree();
+			nullkiller->makingTurnInterruption.interruptionPoint();
+			if(status.haveTurn() && cc->getPlayerStatus(playerID) == EPlayerStatus::INGAME)
+			{
+				cc->endTurn();
+				logAi->warn("AI planning canceled after allocation failure; EndTurn requested.");
+			}
+		}
 	}
-	catch (const InterruptionRequestedException &)
+	catch(const std::bad_alloc &)
+	{
+		std::fputs("AI allocation recovery or cancellation failed; planning remains stopped and the server turn may be unresolved.\n", stderr);
+	}
+	catch(const InterruptionRequestedException &)
 	{
 		logAi->debug("Making turn thread has been interrupted. We'll end without calling endTurn.");
 	}
-	catch (const TerminationRequestedException &)
+	catch(const TerminationRequestedException &)
 	{
 		logAi->debug("Making turn thread has been terminated. We'll end without calling endTurn");
 	}

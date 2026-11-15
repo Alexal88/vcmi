@@ -776,6 +776,7 @@ void Nullkiller::makeTurn()
 
 		if(!resourcesTradedThisTurn)
 		{
+			turnActionsStarted = true;
 			resourcesTradedThisTurn = ResourceTrader::trade(*buildAnalyzer, *cc, getFreeResources());
 			hasAnySuccess |= resourcesTradedThisTurn;
 		}
@@ -791,6 +792,7 @@ void Nullkiller::makeTurn()
 			return;
 		}
 
+		turnActionsStarted = true;
 		for(const auto * heroInfo : cc->getHeroesInfo())
 			AIGateway::pickBestArtifacts(cc, heroInfo);
 
@@ -1002,6 +1004,7 @@ bool Nullkiller::executeTask(const Goals::TTask & task)
 
 	try
 	{
+		turnActionsStarted = true;
 		task->accept(aiGw);
 		logAi->trace("Task %s completed in %lld", taskDescr, timeElapsed(start));
 	}

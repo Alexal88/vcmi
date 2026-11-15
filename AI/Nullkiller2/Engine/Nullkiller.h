@@ -134,6 +134,7 @@ public:
 	std::shared_ptr<CCallback> cc;
 	std::mutex aiStateMutex;
 	mutable ThreadInterruption makingTurnInterruption;
+	bool turnActionsStarted = false;
 
 	Nullkiller();
 	virtual ~Nullkiller();
