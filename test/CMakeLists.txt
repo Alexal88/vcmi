@@ -57,6 +57,8 @@ set(test_SRCS
 
 		serializer/SaveFileTest.cpp
 
+		memory/MemoryBudgetTest.cpp
+
 		map/CMapEditManagerTest.cpp
 		map/CMapFormatTest.cpp
 		map/CGArtifactRegressionTest.cpp

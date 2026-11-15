@@ -1,0 +1,321 @@
+/*
+ * MemoryBudgetTest.cpp, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ */
+#include "StdInc.h"
+
+#include "lib/memory/MemoryBudget.h"
+
+#include <barrier>
+#include <condition_variable>
+#include <thread>
+
+namespace
+{
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+class MemoryBudgetTest : public ::testing::Test
+{
+protected:
+	Clock::time_point now{1s};
+	ProcessMemorySample sample{{400, MemorySource::Injected}, {100, MemorySource::Injected}, now};
+	MemoryBudget budget{[this] { return sample; }, [this] { return now; }, 1s, 10};
+};
+
+TEST_F(MemoryBudgetTest, recordsSourceTimeAndPendingBytes)
+{
+	auto ticket = budget.tryReserve(40);
+	EXPECT_EQ(ticket.admission(), MemoryAdmission::Granted);
+	const auto observation = budget.observe();
+	EXPECT_EQ(observation.state, MemorySampleState::Valid);
+	EXPECT_EQ(observation.sample.headroom.source, MemorySource::Injected);
+	EXPECT_EQ(observation.sample.sampledAt, now);
+	EXPECT_EQ(observation.pendingBytes, 40);
+}
+
+TEST_F(MemoryBudgetTest, reservationsReleaseAndMoveTheirCharge)
+{
+	{
+		auto first = budget.tryReserve(50);
+		auto second = budget.tryReserve(40);
+		EXPECT_EQ(budget.tryReserve(1).admission(), MemoryAdmission::Denied);
+		first = std::move(second);
+		EXPECT_EQ(budget.observe().pendingBytes, 40);
+		EXPECT_EQ(second.admission(), MemoryAdmission::Denied);
+		auto moved = std::move(first);
+		EXPECT_EQ(budget.observe().pendingBytes, 40);
+	}
+	EXPECT_EQ(budget.observe().pendingBytes, 0);
+	EXPECT_EQ(budget.tryReserve(90).admission(), MemoryAdmission::Granted);
+}
+
+TEST_F(MemoryBudgetTest, simultaneousRequestsCannotSpendTheSameHeadroom)
+{
+	std::barrier start(3);
+	std::barrier finish(3);
+	std::array<MemoryAdmission, 2> results{};
+	auto request = [&](size_t index)
+	{
+		start.arrive_and_wait();
+		auto ticket = budget.tryReserve(60);
+		results[index] = ticket.admission();
+		finish.arrive_and_wait();
+	};
+	std::thread first(request, 0), second(request, 1);
+	start.arrive_and_wait();
+	finish.arrive_and_wait();
+	first.join();
+	second.join();
+	EXPECT_EQ(std::count(results.begin(), results.end(), MemoryAdmission::Granted), 1);
+	EXPECT_EQ(std::count(results.begin(), results.end(), MemoryAdmission::Denied), 1);
+	EXPECT_EQ(budget.observe().pendingBytes, 0);
+}
+
+TEST_F(MemoryBudgetTest, staleUnknownAndFutureSamplesDoNotAssertSafety)
+{
+	now += 2s;
+	EXPECT_EQ(budget.observe().state, MemorySampleState::Stale);
+	{
+		auto ticket = budget.tryReserve(200);
+		EXPECT_EQ(ticket.admission(), MemoryAdmission::Unknown);
+		EXPECT_EQ(budget.observe().pendingBytes, 200);
+	}
+	sample.sampledAt = now + 1s;
+	EXPECT_EQ(budget.observe().state, MemorySampleState::Unknown);
+	sample = {};
+	EXPECT_EQ(budget.tryReserve(200).admission(), MemoryAdmission::Unknown);
+	EXPECT_FALSE(budget.observe().pressureWarning);
+}
+
+TEST_F(MemoryBudgetTest, resamplesWhenAnotherReservationCommitsDuringProbe)
+{
+	std::mutex mutex;
+	std::condition_variable condition;
+	bool blocked = false, released = false;
+	std::atomic_int probes = 0;
+	std::atomic_uint64_t available = 100;
+	MemoryBudget racing([&]
+	{
+		auto result = sample;
+		result.headroom.bytes = available.load();
+		if(++probes == 1)
+		{
+			std::unique_lock lock(mutex);
+			blocked = true;
+			condition.notify_all();
+			condition.wait(lock, [&] { return released; });
+		}
+		return result;
+	}, [this] { return now; }, 1s);
+	MemoryAdmission delayed = MemoryAdmission::Unknown;
+	std::thread first([&] { delayed = racing.tryReserve(80).admission(); });
+	{
+		std::unique_lock lock(mutex);
+		condition.wait(lock, [&] { return blocked; });
+	}
+	{
+		auto ticket = racing.tryReserve(80);
+		EXPECT_EQ(ticket.admission(), MemoryAdmission::Granted);
+		available = 0;
+	}
+	{
+		std::lock_guard lock(mutex);
+		released = true;
+	}
+	condition.notify_all();
+	first.join();
+	EXPECT_EQ(delayed, MemoryAdmission::Denied);
+}
+
+TEST_F(MemoryBudgetTest, unknownHeadroomDoesNotInventDenialFromConcurrentEpochChanges)
+{
+	std::mutex mutex;
+	std::condition_variable condition;
+	const auto mainThread = std::this_thread::get_id();
+	int probes = 0, released = 0;
+	bool done = false;
+	MemoryBudget concurrent([&]
+	{
+		if(std::this_thread::get_id() != mainThread)
+		{
+			std::unique_lock lock(mutex);
+			const int probe = ++probes;
+			condition.notify_all();
+			condition.wait(lock, [&] { return released >= probe; });
+		}
+		return ProcessMemorySample{{}, {}, now};
+	}, [this] { return now; }, 1s);
+	MemoryAdmission admission = MemoryAdmission::Denied;
+	std::thread delayed([&]
+	{
+		admission = concurrent.tryReserve(100).admission();
+		std::lock_guard lock(mutex);
+		done = true;
+		condition.notify_all();
+	});
+	for(int attempt = 0; attempt != 3; ++attempt)
+	{
+		{
+			std::unique_lock lock(mutex);
+			condition.wait(lock, [&] { return probes > attempt || done; });
+			if(done)
+				break;
+		}
+		{
+			auto ticket = concurrent.tryReserve(1);
+			EXPECT_EQ(ticket.admission(), MemoryAdmission::Unknown);
+		}
+		{
+			std::lock_guard lock(mutex);
+			released = attempt + 1;
+		}
+		condition.notify_all();
+	}
+	delayed.join();
+	EXPECT_EQ(admission, MemoryAdmission::Unknown);
+	EXPECT_EQ(concurrent.observe().pendingBytes, 0);
+}
+
+TEST_F(MemoryBudgetTest, unknownHeadroomDoesNotUseFootprintOrTotalRAMAsLimit)
+{
+	sample.headroom = {};
+	EXPECT_EQ(budget.observe().state, MemorySampleState::Valid);
+	EXPECT_EQ(budget.tryReserve(1000000).admission(), MemoryAdmission::Unknown);
+}
+
+TEST_F(MemoryBudgetTest, zeroHeadroomDeniesNonzeroRequestWithoutOverflow)
+{
+	sample.headroom.bytes = 0;
+	EXPECT_EQ(budget.tryReserve(1).admission(), MemoryAdmission::Denied);
+	EXPECT_EQ(budget.tryReserve(std::numeric_limits<uint64_t>::max()).admission(), MemoryAdmission::Denied);
+	EXPECT_EQ(budget.tryReserve(0).admission(), MemoryAdmission::Granted);
+}
+
+TEST_F(MemoryBudgetTest, reclaimRunsOnlyForPressureAndUsesFreshProviderForAdmission)
+{
+	uint64_t requested = 0;
+	MemoryReclaimer owner([&](uint64_t bytes) { requested = bytes; return 500; });
+	EXPECT_EQ(budget.reclaim(owner, 20), 0);
+	EXPECT_EQ(requested, 0);
+	EXPECT_EQ(budget.reclaim(owner, 110), 500);
+	EXPECT_EQ(requested, 20);
+	EXPECT_EQ(budget.tryReserve(110).admission(), MemoryAdmission::Denied);
+	sample.headroom.bytes = 200;
+	EXPECT_EQ(budget.tryReserve(110).admission(), MemoryAdmission::Granted);
+}
+
+TEST_F(MemoryBudgetTest, emptyReclaimWaitsForOwnerChangeOrNewWarning)
+{
+	sample.headroom = {};
+	int calls = 0;
+	MemoryReclaimer owner([&](uint64_t) { ++calls; return 0; });
+	EXPECT_EQ(budget.reclaim(owner, 100), 0);
+	EXPECT_EQ(calls, 0);
+	budget.notifyPressureWarning();
+	budget.reclaim(owner);
+	EXPECT_EQ(calls, 1);
+	for(int frame = 0; frame != 4; ++frame)
+	{
+		now += 1ms;
+		sample.sampledAt = now;
+		budget.reclaim(owner);
+	}
+	EXPECT_EQ(calls, 1);
+	owner.notifyReclaimableChange();
+	budget.reclaim(owner);
+	EXPECT_EQ(calls, 2);
+	budget.notifyPressureWarning();
+	budget.reclaim(owner);
+	EXPECT_EQ(calls, 3);
+}
+
+TEST_F(MemoryBudgetTest, ownerCallbacksAreReentrantAndOtherOwnersRemainIndependent)
+{
+	budget.notifyPressureWarning();
+	int calls = 0;
+	std::unique_ptr<MemoryReclaimer> owner;
+	owner = std::make_unique<MemoryReclaimer>([&](uint64_t)
+	{
+		++calls;
+		auto ticket = budget.tryReserve(1);
+		EXPECT_EQ(ticket.admission(), MemoryAdmission::Granted);
+		EXPECT_TRUE(budget.observe().pressureWarning);
+		EXPECT_EQ(budget.reclaim(*owner), 0);
+		return 0;
+	});
+	budget.reclaim(*owner);
+	EXPECT_EQ(calls, 1);
+	int otherCalls = 0;
+	MemoryReclaimer other([&](uint64_t) { ++otherCalls; return 0; });
+	budget.reclaim(other);
+	EXPECT_EQ(otherCalls, 1);
+}
+
+TEST_F(MemoryBudgetTest, publicationDuringEmptyCallbackPermitsAnotherAttempt)
+{
+	budget.notifyPressureWarning();
+	int calls = 0;
+	std::unique_ptr<MemoryReclaimer> owner;
+	owner = std::make_unique<MemoryReclaimer>([&](uint64_t) { ++calls; owner->notifyReclaimableChange(); return 0; });
+	budget.reclaim(*owner);
+	budget.reclaim(*owner);
+	EXPECT_EQ(calls, 2);
+}
+
+TEST_F(MemoryBudgetTest, acknowledgingOldWarningPreservesTheNewWarning)
+{
+	budget.notifyPressureWarning();
+	const auto first = budget.observe().warningEpoch;
+	budget.notifyPressureWarning();
+	budget.acknowledgePressureWarning(first);
+	EXPECT_TRUE(budget.observe().pressureWarning);
+	budget.acknowledgePressureWarning(budget.observe().warningEpoch);
+	EXPECT_FALSE(budget.observe().pressureWarning);
+}
+
+TEST_F(MemoryBudgetTest, callbackFailureDoesNotLeaveOwnerPermanentlyActive)
+{
+	budget.notifyPressureWarning();
+	int calls = 0;
+	MemoryReclaimer owner([&](uint64_t)
+	{
+		if(++calls == 1)
+			throw std::runtime_error("owner failed");
+		return 0;
+	});
+	EXPECT_THROW(budget.reclaim(owner), std::runtime_error);
+	EXPECT_EQ(budget.reclaim(owner), 0);
+	EXPECT_EQ(calls, 2);
+}
+
+TEST(MemoryBudgetLifetime, reservationCanOutliveBudget)
+{
+	MemoryBudget::Reservation ticket;
+	{
+		MemoryBudget budget;
+		ticket = budget.tryReserve(1);
+	}
+	EXPECT_NE(ticket.admission(), MemoryAdmission::Denied);
+}
+
+TEST(MemoryBudgetLifetime, processConsumersShareOneInstance)
+{
+	EXPECT_EQ(&MemoryBudget::instance(), &MemoryBudget::instance());
+}
+
+TEST(MemoryBudgetLifetime, nativeObservationKeepsFootprintAfterAdmission)
+{
+	const auto original = MemoryBudget::sampleProcess();
+	MemoryBudget budget;
+	auto ticket = budget.tryReserve(1);
+	const auto observed = budget.observe();
+	EXPECT_EQ(observed.sample.footprint.source, original.footprint.source);
+	EXPECT_EQ(observed.sample.footprint.bytes.has_value(), original.footprint.bytes.has_value());
+	EXPECT_GE(observed.sample.sampledAt, original.sampledAt);
+}
+}
