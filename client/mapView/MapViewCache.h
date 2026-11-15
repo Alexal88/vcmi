@@ -11,6 +11,8 @@
 
 #include "../../lib/Point.h"
 #include "../../lib/Rect.h"
+#include "../render/SceneQualityRaster.h"
+#include "MapRasterQuality.h"
 
 class ObjectInstanceID;
 
@@ -30,6 +32,7 @@ class MapViewCache
 		int tileX = std::numeric_limits<int>::min();
 		int tileY = std::numeric_limits<int>::min();
 		std::array<uint8_t, 8> checksum{};
+		bool reducedRaster = false;
 
 		bool operator==(const TileChecksum & other) const
 		{
@@ -47,6 +50,8 @@ class MapViewCache
 	int animatedTilesRedrawn = 0;
 	int animatedTileRedrawBudget = 0;
 	bool drainingAnimationBurst = false;
+	MapRasterQuality rasterQuality;
+	SceneQualityRaster tileRaster;
 
 	Point cachedSize;
 	Point cachedPosition;

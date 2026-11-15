@@ -36,6 +36,7 @@
 #include "battle/BattleInterface.h"
 
 #include "../lib/AsyncRunner.h"
+#include "../lib/memory/MemoryBudget.h"
 #include "../lib/CConfigHandler.h"
 #include "../lib/texts/TextOperations.h"
 #include "../lib/texts/CGeneralTextHandler.h"
@@ -145,23 +146,66 @@ void GameEngine::updateFrame()
 
 	// under the lock: netpacks load and re-cache the same assets from the network thread
 	renderHandler().reclaimEvictedAssets();
+	auto & memoryBudget = MemoryBudget::instance();
+	renderHandler().reclaimMemory(memoryBudget);
+	if(soundPlayerInstance)
+		soundPlayerInstance->reclaimMemory(memoryBudget);
 
+	const auto memory = memoryBudget.observe();
+	RenderingQuality::MemoryInput qualityMemory;
+	qualityMemory.sampledAt = memory.sample.sampledAt;
+	qualityMemory.warningEpoch = memory.warningEpoch;
+	if(memory.state == MemorySampleState::Valid && memory.sample.headroom.bytes
+		&& memory.sample.headroom.source != MemorySource::Unknown)
+	{
+		// Compare with the actual size of one full-screen RGBA working image,
+		// never with a presumed device-wide or process memory limit.
+		const auto dimensions = screenHandlerInstance->getRenderResolution();
+		const auto frameBytes = uint64_t(dimensions.x) * uint64_t(dimensions.y) * 4;
+		const bool limited = memory.pendingBytes >= *memory.sample.headroom.bytes
+			|| frameBytes >= *memory.sample.headroom.bytes - memory.pendingBytes;
+		qualityMemory.condition = limited
+			? RenderingQuality::MemoryCondition::Pressure : RenderingQuality::MemoryCondition::Normal;
+	}
+	renderingQualityState.update(RenderingQuality::parseMode(settings["video"]["renderingQuality"].String()),
+		qualityMemory, previousRenderWork, RenderingQuality::Clock::now());
+
+	renderWorkMeter.beginFrame();
 	engineUser->onUpdate();
 
 	handleEvents();
 
 	// before the redraw, so that a window that was only covered can reclaim its layer
 	screenHandlerInstance->clearReleasedLayers();
+	{
+		auto rendering = measureRenderingWork();
+		windows().simpleRedraw();
 
-	windows().simpleRedraw();
+		if (settings["video"]["performanceOverlay"]["show"].Bool())
+			drawPerformanceOverlay();
 
-	if (settings["video"]["performanceOverlay"]["show"].Bool())
-		drawPerformanceOverlay();
-
-	screenHandlerInstance->updateScreenTexture();
+		screenHandlerInstance->updateScreenTexture();
+	}
+	previousRenderWork.threadCpuWork = renderWorkMeter.work();
+	previousRenderWork.frameBudget = framerate().getTargetFrameTime();
+	previousRenderWork.sampledAt = RenderingQuality::Clock::now();
 
 	windows().onFrameRendered();
+	// Painting/disposal can release pins that prevented the first cleanup pass.
+	if(memory.pressureWarning)
+	{
+		renderHandler().reclaimMemory(memoryBudget);
+		if(soundPlayerInstance)
+			soundPlayerInstance->reclaimMemory(memoryBudget);
+	}
+	memoryBudget.acknowledgePressureWarning(memory.warningEpoch);
 	ENGINE->cursor().update();
+}
+
+RenderWorkMeter::Scope GameEngine::measureRenderingWork()
+{
+	assert(amIGuiThread());
+	return renderWorkMeter.measure();
 }
 
 GameEngine::~GameEngine()

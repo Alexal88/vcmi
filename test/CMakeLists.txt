@@ -57,8 +57,8 @@ set(test_SRCS
 
 		serializer/SaveFileTest.cpp
 
-		memory/MemoryBudgetTest.cpp
 		render/ScaleFallbackTest.cpp
+		memory/MemoryBudgetTest.cpp
 
 		map/CMapEditManagerTest.cpp
 		map/CMapFormatTest.cpp
@@ -327,13 +327,17 @@ if(ENABLE_CLIENT)
 	add_executable(vcmiclienttest
 		ClientTestMain.cpp
 		CVcmiTestConfig.cpp
-		gui/LocalizedRedrawTest.cpp
 		mapView/MapAssetOwnersTest.cpp
-		render/MemoryBudgetedCacheTest.cpp
-		render/AsyncImageAccountingTest.cpp
-		media/SoundReclamationTest.cpp
+		gui/LocalizedRedrawTest.cpp
 		render/ScreenDamageTest.cpp
 		render/ScaledCanvasBlendTest.cpp
+		media/SoundReclamationTest.cpp
+		render/MemoryBudgetedCacheTest.cpp
+		render/AsyncImageAccountingTest.cpp
+		renderQuality/RenderingQualityTest.cpp
+		renderQuality/RenderWorkMeterTest.cpp
+		renderQuality/MapRasterQualityTest.cpp
+		renderQuality/SceneQualityRasterTest.cpp
 	)
 	target_include_directories(vcmiclienttest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 	target_link_libraries(vcmiclienttest PRIVATE gtest gmock vcmiclientcommon)

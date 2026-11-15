@@ -13,6 +13,13 @@
 #include "render/Canvas.h"
 #include "render/IScreenHandler.h"
 #include "lib/CConfigHandler.h"
+#include "lib/memory/MemoryBudget.h"
+#include "events/InputHandler.h"
+#ifdef VCMI_SDL3
+#include <SDL3/SDL.h>
+#else
+#include <SDL.h>
+#endif
 
 namespace
 {
@@ -137,4 +144,29 @@ TEST_F(LocalizedRedrawTest, DestroyedPendingWidgetDoesNotScheduleExtraCompositio
 	const int before = window->paints;
 	ENGINE->windows().simpleRedraw();
 	EXPECT_EQ(window->paints, before);
+}
+
+
+TEST_F(LocalizedRedrawTest, NativeMemoryWarningReachesTheProcessBudget)
+{
+	auto & budget = MemoryBudget::instance();
+	const auto before = budget.observe();
+#ifdef VCMI_SDL3
+	SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+#else
+	SDL_FlushEvents(SDL_FIRSTEVENT, SDL_LASTEVENT);
+#endif
+	SDL_Event event{};
+#ifdef VCMI_SDL3
+	event.type = SDL_EVENT_LOW_MEMORY;
+	ASSERT_TRUE(SDL_PushEvent(&event));
+#else
+	event.type = SDL_APP_LOWMEMORY;
+	ASSERT_EQ(SDL_PushEvent(&event), 1);
+#endif
+	ENGINE->input().fetchEvents();
+	const auto after = budget.observe();
+	EXPECT_TRUE(after.pressureWarning);
+	EXPECT_EQ(after.warningEpoch, before.warningEpoch + 1);
+	budget.acknowledgePressureWarning(after.warningEpoch);
 }

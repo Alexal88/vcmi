@@ -252,6 +252,24 @@
 		},
 /////////////////////////////////////// Bottom section - Towns Settings
 		{
+			"type": "labelTitle",
+			"position": {"x": 380, "y": 285},
+			"text": "vcmi.systemOptions.renderingQualityGroup"
+		},
+		{
+			"name": "renderingQualityLabel",
+			"type": "labelDescription",
+			"position": {"x": 415, "y": 317},
+			"text": "vcmi.systemOptions.renderingQualityMenu.hover"
+		},
+		{
+			"name": "renderingQualityButton",
+			"type": "buttonGear",
+			"position": {"x": 380, "y": 310},
+			"help": "vcmi.systemOptions.renderingQualityButton",
+			"callback": "setRenderingQuality"
+		},
+		{
 			"type" : "verticalLayout",
 			"customType" : "labelDescription",
 			"position": {"x": 45, "y": 385},

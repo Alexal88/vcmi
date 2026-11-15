@@ -14,6 +14,7 @@
 #include "../../lib/Point.h"
 #include "../gui/CIntObject.h"
 #include "../widgets/ControllerPrompt.h"
+#include "../render/SceneQualityRaster.h"
 
 class CStack;
 class Rect;
@@ -74,6 +75,9 @@ class BattleFieldController : public CIntObject
 	/// Whether backgroundWithHexes was built as a GPU render target; compared against usesGpuLayer()
 	/// on each rebuild since a colour-scheme change can flip GPU rendering mid-battle
 	bool backgroundOnGpu = false;
+	bool backgroundReduced = false;
+	bool reducedRasterForFrame = false;
+	SceneQualityRaster sceneRaster;
 
 	/// Allocates backgroundWithHexes on first use, or recreates it if the GPU/software mode changed.
 	/// Deferred out of the constructor, which runs on the network thread where creating a render

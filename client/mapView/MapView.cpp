@@ -125,6 +125,7 @@ void BasicMapView::tick(uint32_t msPassed)
 	// prepared - reading the cache straight after writing it stalls until that drawing is done.
 	if(gpuLayerEligible && ENGINE->screenHandler().isGpuRenderingEnabled())
 	{
+		auto rendering = ENGINE->measureRenderingWork();
 		tilesCache->update(controller->getContext());
 #ifndef VCMI_MOBILE
 		// a tile-based mobile GPU resolves its render target on every flush, which costs

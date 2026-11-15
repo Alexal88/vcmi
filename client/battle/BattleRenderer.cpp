@@ -11,6 +11,7 @@
 #include "BattleRenderer.h"
 
 #include "BattleEffectsController.h"
+#include "BattleFieldController.h"
 #include "BattleHero.h"
 #include "BattleInterface.h"
 #include "BattleObstacleController.h"
@@ -18,6 +19,7 @@
 #include "BattleSiegeController.h"
 #include "BattleStacksController.h"
 #include "BattleWindow.h"
+#include "render/SceneQualityRaster.h"
 
 void BattleRenderer::collectObjects()
 {
@@ -53,10 +55,19 @@ void BattleRenderer::sortObjects()
 	});
 }
 
-void BattleRenderer::renderObjects(BattleRenderer::RendererRef targetCanvas)
+void BattleRenderer::renderObjects(BattleRenderer::RendererRef targetCanvas, SceneQualityRaster & raster)
 {
 	for (auto const & object : objects)
-		object.functor(targetCanvas);
+	{
+		if(object.fullResolution)
+		{
+			raster.flush(targetCanvas, owner.fieldController->pos.dimensions());
+			object.functor(targetCanvas);
+		}
+		else
+			object.functor(raster.scene(targetCanvas));
+	}
+	raster.flush(targetCanvas, owner.fieldController->pos.dimensions());
 }
 
 BattleRenderer::BattleRenderer(BattleInterface & owner):
@@ -69,11 +80,16 @@ void BattleRenderer::insert(EBattleFieldLayer layer, const BattleHex & tile, Bat
 	objects.push_back({functor, layer, tile});
 }
 
-void BattleRenderer::execute(BattleRenderer::RendererRef targetCanvas)
+void BattleRenderer::insertLabel(EBattleFieldLayer layer, const BattleHex & tile, RenderFunctor functor)
+{
+	objects.push_back({functor, layer, tile, true});
+}
+
+void BattleRenderer::execute(BattleRenderer::RendererRef targetCanvas, SceneQualityRaster & raster)
 {
 	collectObjects();
 	sortObjects();
-	renderObjects(targetCanvas);
+	renderObjects(targetCanvas, raster);
 
 	BattleOverlayLogVisualizer r(targetCanvas, owner);
 	logVisual->visualize(r);

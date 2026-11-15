@@ -22,6 +22,7 @@
 #include "render/IFont.h"
 #include "render/IRenderHandler.h"
 #include "render/Graphics.h"
+#include "render/RenderingQuality.h"
 
 #include "../GameEngine.h"
 #include "render/IScreenHandler.h"
@@ -164,9 +165,16 @@ void MapViewCache::updateTile(const std::shared_ptr<IMapRendererContext> & conte
 	newCacheEntry.tileX = coordinates.x;
 	newCacheEntry.tileY = coordinates.y;
 	newCacheEntry.checksum = mapRenderer->getTileChecksum(*context, coordinates);
+	newCacheEntry.reducedRaster = rasterQuality.reduced();
 
-	if(cachedLevel == coordinates.z && oldCacheEntry == newCacheEntry && !context->tileAnimated(coordinates))
-		return;
+	const bool contentMatches = cachedLevel == coordinates.z && oldCacheEntry == newCacheEntry && !context->tileAnimated(coordinates);
+	const bool restoringQuality = contentMatches && oldCacheEntry.reducedRaster && !rasterQuality.reduced();
+	if(contentMatches)
+	{
+		// Existing full-quality pixels are also valid while constrained.
+		if(!rasterQuality.repaintCachedTile(oldCacheEntry.reducedRaster))
+			return;
+	}
 
 	// only an animation step may wait - a scrolled-in or genuinely changed tile is drawn now
 	const bool holdsSameTile = oldCacheEntry.tileX == coordinates.x && oldCacheEntry.tileY == coordinates.y;
@@ -174,7 +182,7 @@ void MapViewCache::updateTile(const std::shared_ptr<IMapRendererContext> & conte
 		&& !context->tileAnimated(coordinates)
 		&& differsOnlyInTerrainAnimation(oldCacheEntry.checksum, newCacheEntry.checksum);
 
-	if(animationOnly)
+	if(animationOnly && !restoringQuality)
 	{
 		++animatedTilesDirty;
 
@@ -188,7 +196,13 @@ void MapViewCache::updateTile(const std::shared_ptr<IMapRendererContext> & conte
 
 	const uint32_t placeholdersBefore = ENGINE->renderHandler().getPlaceholderDrawCount();
 
-	if(model->getCacheTileSize() == MapViewModel::getNativeTileSize())
+	Canvas & scene = tileRaster.begin(target, MapViewModel::getNativeTileSize(), rasterQuality.reduced());
+	if(tileRaster.active())
+	{
+		mapRenderer->renderTile(*context, scene, coordinates, true);
+		tileRaster.flush(target, model->getCacheTileSize());
+	}
+	else if(model->getCacheTileSize() == MapViewModel::getNativeTileSize())
 	{
 		mapRenderer->renderTile(*context, target, coordinates, true);
 	}
@@ -211,7 +225,9 @@ void MapViewCache::updateTile(const std::shared_ptr<IMapRendererContext> & conte
 
 void MapViewCache::update(const std::shared_ptr<IMapRendererContext> & context)
 {
+	auto rendering = ENGINE->measureRenderingWork();
 	ensureCanvases();
+	rasterQuality.begin(ENGINE->renderingQuality(), terrain->getScalingFactor());
 
 	Rect dimensions = model->getTilesTotalRect();
 	bool mapResized = cachedSize != model->getSingleTileSize();

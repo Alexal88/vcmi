@@ -89,6 +89,14 @@ static std::string resolutionToLabelString( int w, int h)
 	return string.toString(&GAME->translator());
 }
 
+static std::string renderingQualityLabel()
+{
+	MetaString text;
+	text.appendTextID("vcmi.systemOptions.renderingQualityButton.hover");
+	text.replaceTokenTextID("%s", "vcmi.systemOptions.renderingQuality." + settings["video"]["renderingQuality"].String());
+	return text.toString(&GAME->translator());
+}
+
 GeneralOptionsTab::GeneralOptionsTab()
 		: InterfaceObjectConfigurable(),
 		  onFullscreenChanged(settings.listen["video"]["fullscreen"])
@@ -151,6 +159,10 @@ GeneralOptionsTab::GeneralOptionsTab()
 	{
 		selectLongTouchDuration();
 	});
+	addCallback("setRenderingQuality", [this](int)
+	{
+		selectRenderingQuality();
+	});
 	addCallback("performanceOverlayChanged", [](bool value)
 	{
 		Settings gameRes = settings.write["video"]["performanceOverlay"];
@@ -202,6 +214,7 @@ GeneralOptionsTab::GeneralOptionsTab()
 	});
 
 	build(config);
+	widget<CLabel>("renderingQualityLabel")->setText(renderingQualityLabel());
 
 	std::shared_ptr<CLabel> scalingLabel = widget<CLabel>("scalingLabel");
 	scalingLabel->setText(scalingToLabelString(ENGINE->screenHandler().getInterfaceScalingPercentage()));
@@ -401,6 +414,30 @@ void GeneralOptionsTab::selectGameScaling()
 		},
 		currentIndex
 	);
+}
+
+void GeneralOptionsTab::selectRenderingQuality()
+{
+	const std::array<std::string, 3> modes = {"auto", "full", "economy"};
+	std::vector<std::string> items;
+	size_t selected = 0;
+	for(size_t i = 0; i < modes.size(); ++i)
+	{
+		items.push_back(LIBRARY->generaltexth->translate("vcmi.systemOptions.renderingQuality." + modes[i]));
+		if(settings["video"]["renderingQuality"].String() == modes[i])
+			selected = i;
+	}
+	ENGINE->windows().createAndPushWindow<CObjectListWindow>(items, nullptr,
+		LIBRARY->generaltexth->translate("vcmi.systemOptions.renderingQualityMenu.hover"),
+		LIBRARY->generaltexth->translate("vcmi.systemOptions.renderingQualityButton.help"),
+		[this, modes](int index)
+		{
+			{
+				Settings quality = settings.write["video"]["renderingQuality"];
+				quality->String() = modes.at(index);
+			}
+			widget<CLabel>("renderingQualityLabel")->setText(renderingQualityLabel());
+		}, selected);
 }
 
 void GeneralOptionsTab::setGameScaling(int index)

@@ -93,6 +93,7 @@ set(vcmiclientcommon_SRCS
 	render/Graphics.cpp
 	render/IFont.cpp
 	render/ImageLocator.cpp
+	render/RenderingQuality.cpp
 	render/hdEdition/HdImageLoader.cpp
 	render/hdEdition/PakLoader.cpp
 	render/hdEdition/DdsFormat.cpp
@@ -319,10 +320,13 @@ set(vcmiclientcommon_HEADERS
 	render/IFont.h
 	render/IImageLoader.h
 	render/ImageLocator.h
-	render/MemoryBudgetedCache.h
-	render/ScaledImageFallback.h
-	render/ScreenDamage.h
 	render/IRenderHandler.h
+	render/RenderingQuality.h
+	render/RenderWorkMeter.h
+	render/ScreenDamage.h
+	render/SceneQualityRaster.h
+	render/ScaledImageFallback.h
+	mapView/MapRasterQuality.h
 	render/hdEdition/HdImageLoader.h
 	render/hdEdition/PakLoader.h
 	render/hdEdition/DdsFormat.h

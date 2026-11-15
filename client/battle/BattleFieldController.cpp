@@ -18,6 +18,7 @@
 #include "BattleProjectileController.h"
 #include "CreatureAnimation.h"
 #include "BattleRenderer.h"
+#include "render/RenderingQuality.h"
 #include "BattleSiegeController.h"
 #include "BattleStacksController.h"
 #include "BattleWindow.h"
@@ -576,11 +577,13 @@ void BattleFieldController::renderBattlefield(Canvas & canvas)
 	renderPos.y += shakeOffset.y;
 	Canvas clippedCanvas(canvas, renderPos);
 
-	showBackground(clippedCanvas);
+	reducedRasterForFrame = ENGINE->renderingQuality().constrained() && clippedCanvas.getScalingFactor() > 1;
+	Canvas & scene = sceneRaster.begin(clippedCanvas, pos.dimensions(), reducedRasterForFrame);
+	showBackground(scene);
 
 	BattleRenderer renderer(owner);
 
-	renderer.execute(clippedCanvas);
+	renderer.execute(clippedCanvas, sceneRaster);
 
 	owner.projectilesController->render(clippedCanvas);
 }
@@ -634,24 +637,31 @@ bool BattleFieldController::usesGpuLayer() const
 
 void BattleFieldController::ensureBackgroundCanvas()
 {
-	const bool useGpu = usesGpuLayer();
-	if(backgroundWithHexes && backgroundOnGpu == useGpu)
+	const bool useGpu = usesGpuLayer() && !reducedRasterForFrame;
+	if(backgroundWithHexes && backgroundOnGpu == useGpu && backgroundReduced == reducedRasterForFrame)
 		return;
 
 	backgroundOnGpu = useGpu;
+	backgroundReduced = reducedRasterForFrame;
 	const Point size(background->width(), background->height());
 
 	// createOffscreenCanvas already picks a render target or a plain surface depending on the backend
-	backgroundWithHexes = std::make_unique<Canvas>(ENGINE->screenHandler().createOffscreenCanvas(size));
+	if(reducedRasterForFrame)
+		backgroundWithHexes = std::make_unique<Canvas>(size, CanvasScalingPolicy::IGNORE);
+	else
+		backgroundWithHexes = std::make_unique<Canvas>(ENGINE->screenHandler().createOffscreenCanvas(size));
 }
 
 void BattleFieldController::showBackgroundImageWithHexes(Canvas & canvas)
 {
 	// a colour scheme change flips usesGpuLayer() without touching backgroundNeedsRebuild
-	if(backgroundNeedsRebuild || backgroundOnGpu != usesGpuLayer())
+	if(backgroundNeedsRebuild || backgroundOnGpu != (usesGpuLayer() && !reducedRasterForFrame) || backgroundReduced != reducedRasterForFrame)
 		rebuildBackgroundWithHexes();
 
-	canvas.draw(*backgroundWithHexes, Point(0, 0));
+	if(canvas.getScalingFactor() == backgroundWithHexes->getScalingFactor())
+		canvas.draw(*backgroundWithHexes, Point(0, 0));
+	else
+		canvas.drawScaled(*backgroundWithHexes, Point(0, 0), pos.dimensions());
 }
 
 void BattleFieldController::redrawBackgroundWithHexes()

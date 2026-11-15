@@ -9,6 +9,7 @@
 */
 
 #include "StdInc.h"
+#include "../../lib/memory/MemoryBudget.h"
 #include "InputHandler.h"
 
 #include "NotificationHandler.h"
@@ -305,7 +306,12 @@ bool InputHandler::ignoreEventsUntilInput()
 
 void InputHandler::preprocessEvent(const SDL_Event & ev)
 {
-	if(ev.type == SDL_EVENT_QUIT)
+	if(ev.type == SDL_EVENT_LOW_MEMORY)
+	{
+		MemoryBudget::instance().notifyPressureWarning();
+		return;
+	}
+	else if(ev.type == SDL_EVENT_QUIT)
 	{
 		std::scoped_lock interfaceLock(ENGINE->interfaceMutex);
 #ifdef VCMI_ANDROID

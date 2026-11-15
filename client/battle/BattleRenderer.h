@@ -13,6 +13,7 @@
 
 class Canvas;
 class BattleInterface;
+class SceneQualityRaster;
 
 enum class EBattleFieldLayer {
 					   // confirmed ordering requirements:
@@ -40,15 +41,17 @@ private:
 		RenderFunctor functor;
 		EBattleFieldLayer layer;
 		BattleHex tile;
+		bool fullResolution = false;
 	};
 	std::vector<RenderableInstance> objects;
 
 	void collectObjects();
 	void sortObjects();
-	void renderObjects(RendererRef targetCanvas);
+	void renderObjects(RendererRef targetCanvas, SceneQualityRaster & raster);
 public:
 	BattleRenderer(BattleInterface & owner);
 
 	void insert(EBattleFieldLayer layer, const BattleHex & tile, RenderFunctor functor);
-	void execute(RendererRef targetCanvas);
+	void insertLabel(EBattleFieldLayer layer, const BattleHex & tile, RenderFunctor functor);
+	void execute(RendererRef targetCanvas, SceneQualityRaster & raster);
 };

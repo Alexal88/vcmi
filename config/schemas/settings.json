@@ -208,7 +208,8 @@
 				"allowPortrait",
 				"asyncUpscaling",
 				"useHdTextures",
-				"assetCacheSize"
+				"assetCacheSize",
+				"renderingQuality"
 			],
 			"properties" : {
 				"resolution" : {
@@ -323,6 +324,12 @@
 					"type" : "number",
 					"description" : "Memory budget in MiB for cached images and def files; 0 derives it from system RAM",
 					"default" : 0
+				},
+				"renderingQuality" : {
+					"type" : "string",
+					"enum" : [ "auto", "full", "economy" ],
+					"default" : "auto",
+					"description" : "Scene rendering quality. Auto adapts to valid memory pressure or sustained render CPU overload; full preserves quality; economy reduces scene raster work. Text and interface resolution are unchanged. Applied at the next frame boundary without changing HD texture or upscaling preferences."
 				}
 			}
 		},

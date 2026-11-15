@@ -9,6 +9,9 @@
  */
 #pragma once
 
+#include "render/RenderingQuality.h"
+#include "render/RenderWorkMeter.h"
+
 class Point;
 class AsyncRunner;
 class Rect;
@@ -59,6 +62,9 @@ private:
 	IGameEngineUser *engineUser = nullptr;
 
 	int maxPerformanceOverlayTextWidth = 0;
+	RenderingQuality renderingQualityState;
+	RenderingQuality::RenderWorkInput previousRenderWork;
+	RenderWorkMeter renderWorkMeter;
 
 	/// Longest the display may go unredrawn while the game reports nothing new to show
 	static constexpr auto maxFrameSkipDuration = std::chrono::milliseconds(100);
@@ -110,6 +116,8 @@ public:
 
 	IScreenHandler & screenHandler();
 	IRenderHandler & renderHandler();
+	const RenderingQuality & renderingQuality() const { return renderingQualityState; }
+	RenderWorkMeter::Scope measureRenderingWork();
 	WindowHandler & windows();
 
 	/// Returns currently active status bar. Guaranteed to be non-null

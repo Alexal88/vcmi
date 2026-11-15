@@ -45,4 +45,5 @@ public:
 
 	/// returns current estimation of frame rate
 	ui32 getFramerate() const;
+	Duration getTargetFrameTime() const { return targetFrameTime; }
 };

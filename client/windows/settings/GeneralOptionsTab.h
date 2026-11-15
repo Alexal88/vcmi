@@ -32,6 +32,7 @@ private:
 
 	void selectLongTouchDuration();
 	void setLongTouchDuration(int index);
+	void selectRenderingQuality();
 
 public:
 	GeneralOptionsTab();
