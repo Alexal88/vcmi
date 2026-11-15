@@ -19,6 +19,7 @@ class CGObjectInstance;
 class CAnimation;
 class IImage;
 class Canvas;
+class IRenderHandler;
 class IMapRendererContext;
 struct CGPath;
 struct NeighborTilesInfo;
@@ -78,8 +79,16 @@ public:
 
 class MapRendererObjects
 {
-	std::map<std::pair<AnimationPath, EImageBlitMode>, std::shared_ptr<CAnimation>> animations;
-	mutable std::map<ImagePath, std::shared_ptr<IImage>> images;
+	template<typename Asset>
+	struct VisibleAsset
+	{
+		std::shared_ptr<Asset> asset;
+		bool used = true;
+	};
+
+	IRenderHandler & renderHandler;
+	std::map<std::pair<AnimationPath, EImageBlitMode>, VisibleAsset<CAnimation>> animations;
+	mutable std::map<ImagePath, VisibleAsset<IImage>> images;
 
 	/// Everything the checksum needs to know about one object in one animation group:
 	/// whether it animates at all, and how large its sprite is.
@@ -125,6 +134,7 @@ class MapRendererObjects
 
 	std::shared_ptr<CAnimation> getAnimation(const AnimationPath & filename, bool generateMovementGroups, EImageBlitMode mode);
 	std::shared_ptr<IImage> getImage(const ImagePath & filename) const;
+	ImagePath getAttackImagePath(const IMapRendererContext & context, const CGObjectInstance * obj) const;
 
 	std::shared_ptr<IImage> getImageToRender(const IMapRendererContext & context, const CGObjectInstance * obj, const std::shared_ptr<CAnimation> & animation) const;
 
@@ -135,11 +145,16 @@ class MapRendererObjects
 	/// transparency of the second, always-on-top copy of the active hero
 	static constexpr double activeHeroTransparency = 0.5;
 public:
+	explicit MapRendererObjects(IRenderHandler & renderHandler);
+
 	/// Special ground objects, which are drawn before the rivers and roads
 	void renderGround(IMapRendererContext & context, Canvas & target, const int3 & coordinates);
 
 	/// Must be called once per update pass before any checksum() call
 	void prepareFrame();
+
+	/// Releases offscreen owners after the complete checksum/render pass, on the rendering thread
+	void finishFrame();
 
 	uint8_t checksum(IMapRendererContext & context, const int3 & coordinates);
 	void renderTile(IMapRendererContext & context, Canvas & target, const int3 & coordinates);
@@ -228,10 +243,12 @@ class MapRenderer
 
 public:
 	using TileChecksum = std::array<uint8_t, 8>;
+	MapRenderer();
 
 	/// Refreshes state that is constant for the whole frame. Must be called before the
 	/// per-tile getTileChecksum() / renderTile() calls of that frame.
 	void prepareFrame(IMapRendererContext & context);
+	void finishFrame();
 
 	TileChecksum getTileChecksum(IMapRendererContext & context, const int3 & coordinates);
 

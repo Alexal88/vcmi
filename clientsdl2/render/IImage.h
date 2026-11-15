@@ -124,6 +124,8 @@ public:
 
 	/// Returns true if this image is still loading and can't be used
 	virtual bool isLoading() const = 0;
+	/// Estimated retained bytes; pending asynchronous results report only their wrapper.
+	virtual size_t bytesUsed() const = 0;
 
 	/// When disabled upscaling needs to be done in sync (e.g. because there is no 1x base image)
 	virtual void setAsyncUpscale(bool on) = 0;

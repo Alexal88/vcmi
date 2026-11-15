@@ -76,16 +76,32 @@ uint32_t RenderHandler::getPlaceholderDrawCount() const
 
 void RenderHandler::reclaimEvictedAssets()
 {
-	for(const auto & asset : retainedAssets.takeEvicted())
-		asset->releaseMemory();
+	for(const auto & asset : retainedAssets->takeEvicted())
+		if(asset.use_count() == 1)
+			asset->releaseMemory();
+}
+
+uint64_t RenderHandler::reclaimMemory(MemoryBudget & budget)
+{
+	assert(std::this_thread::get_id() == ownerThread);
+	reclaimEvictedAssets();
+	return budget.reclaim(*cacheReclaimer);
 }
 
 RenderHandler::RenderHandler()
-	:assetGenerator(std::make_unique<AssetGenerator>())
+	:ownerThread(std::this_thread::get_id()),
+	 assetGenerator(std::make_unique<AssetGenerator>())
 {
+	std::weak_ptr<MemoryBudgetedCache> weakCache = retainedAssets;
+	cacheReclaimer = std::make_shared<MemoryReclaimer>([weakCache](uint64_t requestedBytes) -> uint64_t
+	{
+		if(auto cache = weakCache.lock())
+			return cache->reclaimIdle(requestedBytes);
+		return 0;
+	});
 	const size_t budget = assetCacheBudget();
 
-	retainedAssets.setBudget(budget);
+	retainedAssets->setBudget(budget);
 
 	logGlobal->info("Asset cache budget: %d MiB", static_cast<int>(budget / 1024 / 1024));
 }
@@ -105,7 +121,8 @@ std::shared_ptr<CDefFile> RenderHandler::getAnimationFile(const AnimationPath & 
 			auto locked = it->second.lock();
 			if (locked)
 			{
-				retainedAssets.store(actualPath, locked);
+				retainedAssets->store(actualPath, locked);
+				cacheReclaimer->notifyReclaimableChange();
 				return locked;
 			}
 		}
@@ -127,7 +144,8 @@ std::shared_ptr<CDefFile> RenderHandler::getAnimationFile(const AnimationPath & 
 		animationFiles[actualPath] = result;
 	}
 
-	retainedAssets.store(actualPath, result);
+	retainedAssets->store(actualPath, result);
+	cacheReclaimer->notifyReclaimableChange();
 	
 	return result;
 }
@@ -308,7 +326,8 @@ std::shared_ptr<ScalableImageShared> RenderHandler::loadImageImpl(const ImageLoc
 			auto locked = it->second.lock();
 			if (locked)
 			{
-				retainedAssets.store(locator, locked);
+				retainedAssets->store(locator, locked);
+				cacheReclaimer->notifyReclaimableChange();
 				return locked;
 			}
 		}
@@ -398,11 +417,13 @@ void RenderHandler::preloadPaletteShiftedFrames()
 
 void RenderHandler::storeCachedImage(const ImageLocator & locator, std::shared_ptr<ScalableImageShared> image)
 {
+	image->setMemoryReclaimer(cacheReclaimer);
 	{
 		std::lock_guard lock(imageCacheMutex);
 		imageFiles[locator] = image;
 	}
-	retainedAssets.store(locator, image);
+	retainedAssets->store(locator, image);
+	cacheReclaimer->notifyReclaimableChange();
 }
 
 std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocator & locator)

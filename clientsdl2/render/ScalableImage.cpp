@@ -15,6 +15,7 @@
 
 #include "GameEngine.h"
 
+#include "render/ScaledImageFallback.h"
 #include "render/ColorFilter.h"
 #include "render/Colors.h"
 #include "render/Graphics.h"
@@ -336,6 +337,45 @@ const SDL_Palette * ScalableImageShared::getPalette() const
 	return scaled[1].body[0]->getPalette();
 }
 
+void ScalableImageShared::releaseMemory()
+{
+	std::shared_ptr<const ISharedImage> source = scaled[1].body[0];
+	for(ScaledImage & variant : scaled)
+		variant = ScaledImage{};
+	scaled[1].body[0] = std::move(source);
+}
+
+void ScalableImageShared::setMemoryReclaimer(const std::shared_ptr<MemoryReclaimer> & reclaimer)
+{
+	memoryReclaimer = reclaimer;
+}
+
+size_t ScalableImageShared::bytesUsed() const
+{
+	std::array<const ISharedImage *, scalingSize * (4 * maxFlips + PlayerColor::PLAYER_LIMIT_I + 1)> counted{};
+	size_t count = 0;
+	size_t result = sizeof(ScalableImageShared);
+	const auto account = [&counted, &count, &result](const ImageType & image)
+	{
+		if(!image || std::find(counted.begin(), counted.begin() + count, image.get()) != counted.begin() + count)
+			return;
+		counted[count++] = image.get();
+		result += image->bytesUsed();
+	};
+
+	for(const auto & variant : scaled)
+	{
+		for(const auto * group : {&variant.shadow, &variant.body, &variant.overlay, &variant.bodyGrayscale})
+			for(const auto & image : *group)
+				account(image);
+
+		for(const auto & image : variant.playerColored)
+			account(image);
+	}
+
+	return result;
+}
+
 std::shared_ptr<ScalableImageInstance> ScalableImageShared::createImageReference()
 {
 	return std::make_shared<ScalableImageInstance>(shared_from_this(), locator.layer);
@@ -347,6 +387,14 @@ ScalableImageInstance::ScalableImageInstance(const std::shared_ptr<ScalableImage
 	,blitMode(blitMode)
 {
 	assert(image);
+}
+
+ScalableImageInstance::~ScalableImageInstance()
+{
+	const auto reclaimer = image ? image->getMemoryReclaimer() : std::weak_ptr<MemoryReclaimer>{};
+	image.reset();
+	if(auto owner = reclaimer.lock())
+		owner->notifyReclaimableChange();
 }
 
 void ScalableImageInstance::scaleTo(const Point & size, EScalingAlgorithm algorithm)
@@ -495,22 +543,23 @@ std::shared_ptr<const ISharedImage> ScalableImageShared::loadOrGenerateImage(EIm
 
 	// alternatively, find largest pre-scaled image, load it and rescale to desired scaling
 	// the 1x image is only useful for optional images, other images are scaled from the base image below
-	for (int8_t scaling = 4; scaling > (optionalImage ? 0 : 1); --scaling)
+	auto fallbackImage = ScaledImageFallback::find(scalingFactor, optionalImage, [&loadingLocator](int8_t scale)
 	{
-		loadingLocator.scalingFactor = scaling;
-		auto loadedImage = ENGINE->renderHandler().loadScaledImage(loadingLocator);
-		if (loadedImage)
+		loadingLocator.scalingFactor = scale;
+		return ENGINE->renderHandler().loadScaledImage(loadingLocator);
+	});
+	if (fallbackImage)
+	{
+		auto [scaling, loadedImage] = *fallbackImage;
+		if (scaling == 1)
 		{
-			if (scaling == 1)
-			{
-				ScalableImageParameters parameters(getPalette(), mode);
-				return loadedImage->scaleInteger(scalingFactor, parameters.palette, mode);
-			}
-			else
-			{
-				Point targetSize = scaled[1].body[0]->dimensions() * scalingFactor;
-				return loadedImage->scaleTo(targetSize, nullptr);
-			}
+			ScalableImageParameters parameters(getPalette(), mode);
+			return loadedImage->scaleInteger(scalingFactor, parameters.palette, mode);
+		}
+		else
+		{
+			Point targetSize = scaled[1].body[0]->dimensions() * scalingFactor;
+			return loadedImage->scaleTo(targetSize, nullptr);
 		}
 	}
 

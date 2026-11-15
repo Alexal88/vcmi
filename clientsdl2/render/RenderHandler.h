@@ -11,6 +11,9 @@
 
 #include "render/IRenderHandler.h"
 #include "render/CDefFile.h"
+#include "render/MemoryBudgetedCache.h"
+
+#include <thread>
 
 class EntityService;
 
@@ -29,6 +32,10 @@ class RenderHandler final : public IRenderHandler
 
 	std::map<AnimationPath, std::map<int, std::map<int, std::pair<std::string, CDefFile::SSpriteDef>>>> animationSpriteDefs;
 	std::map<AnimationPath, std::weak_ptr<CDefFile>> animationFiles;
+	/// Retains decoded assets under the same video.assetCacheSize policy as SDL3.
+	std::shared_ptr<MemoryBudgetedCache> retainedAssets = std::make_shared<MemoryBudgetedCache>();
+	const std::thread::id ownerThread;
+	std::shared_ptr<MemoryReclaimer> cacheReclaimer;
 	std::map<AnimationPath, AnimationLayoutMap> animationLayouts;
 	/// Mode the locators of animationLayouts were created with. Missing for generated layouts
 	std::map<AnimationPath, EImageBlitMode> animationLayoutModes;
@@ -73,6 +80,8 @@ public:
 	static void notifyPlaceholderDrawn();
 
 	uint32_t getPlaceholderDrawCount() const override;
+	void reclaimEvictedAssets() override;
+	uint64_t reclaimMemory(MemoryBudget & budget) override;
 
 	RenderHandler();
 	~RenderHandler();

@@ -417,7 +417,7 @@ std::shared_ptr<SDLImageShared> SDLImageShared::createScaled(const SDLImageShare
 
 size_t SDLImageShared::bytesUsed() const
 {
-	if(surf == nullptr)
+	if(upscalingInProgress.load(std::memory_order_acquire) || surf == nullptr)
 		return sizeof(SDLImageShared);
 
 	// a surface can be shared between several images, so split its cost between the holders

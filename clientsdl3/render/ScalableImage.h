@@ -11,6 +11,7 @@
 
 #include "IImage.h"
 #include "render/ICacheableAsset.h"
+#include "lib/memory/MemoryBudget.h"
 #include "render/ImageLocator.h"
 #include "render/Colors.h"
 
@@ -75,6 +76,7 @@ class ScalableImageShared final : public ICacheableAsset, public std::enable_sha
 
 	/// 1x-4x images. body for 1x scaling is guaranteed to be loaded
 	std::array<ScaledImage, scalingSize> scaled;
+	std::weak_ptr<MemoryReclaimer> memoryReclaimer;
 
 	/// Locator of this image, for loading additional (e.g. upscaled) images
 	const SharedImageLocator locator;
@@ -117,6 +119,8 @@ public:
 	/// Estimated memory footprint, for cache accounting
 	size_t bytesUsed() const override;
 	void releaseMemory() override;
+	void setMemoryReclaimer(const std::shared_ptr<MemoryReclaimer> & reclaimer);
+	std::weak_ptr<MemoryReclaimer> getMemoryReclaimer() const { return memoryReclaimer; }
 
 	/// Makes the image keep all its variants when cache drops it
 	void setPermanent();
@@ -139,6 +143,7 @@ class ScalableImageInstance final : public IImage
 
 public:
 	ScalableImageInstance(const std::shared_ptr<ScalableImageShared> & image, EImageBlitMode blitMode);
+	~ScalableImageInstance() override;
 
 	void scaleTo(const Point & size, EScalingAlgorithm algorithm) override;
 	void exportBitmap(const boost::filesystem::path & path) const override;

@@ -9,9 +9,11 @@
  */
 #pragma once
 
-#include "MemoryBudgetedCache.h"
+#include "render/MemoryBudgetedCache.h"
 #include "render/IRenderHandler.h"
 #include "render/CDefFile.h"
+
+#include <thread>
 
 class EntityService;
 
@@ -33,7 +35,9 @@ class RenderHandler final : public IRenderHandler
 
 	/// The weak maps only find an asset while somebody else still holds it. This keeps the
 	/// most recently used ones alive so they are not decoded again on the next frame.
-	MemoryBudgetedCache retainedAssets;
+	std::shared_ptr<MemoryBudgetedCache> retainedAssets = std::make_shared<MemoryBudgetedCache>();
+	const std::thread::id ownerThread;
+	std::shared_ptr<MemoryReclaimer> cacheReclaimer;
 	std::map<AnimationPath, AnimationLayoutMap> animationLayouts;
 	/// Mode the locators of animationLayouts were created with. Missing for generated layouts
 	std::map<AnimationPath, EImageBlitMode> animationLayoutModes;
@@ -79,6 +83,7 @@ public:
 
 	uint32_t getPlaceholderDrawCount() const override;
 	void reclaimEvictedAssets() override;
+	uint64_t reclaimMemory(MemoryBudget & budget) override;
 
 	RenderHandler();
 	~RenderHandler();

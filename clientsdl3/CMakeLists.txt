@@ -55,7 +55,6 @@ set(vcmisdl3_HEADERS
 	media/IMusicPlayer.h
 	media/ISoundPlayer.h
 	media/IVideoPlayer.h
-	render/MemoryBudgetedCache.h
 	render/Canvas.h
 	render/CanvasImage.h
 	render/GpuResources.h
@@ -66,6 +65,7 @@ set(vcmisdl3_HEADERS
 	render/CursorHardware.h
 	render/CursorSoftware.h
 	render/FontChain.h
+	../client/render/MemoryBudgetedCache.h
 	render/ScalableImage.h
 	render/RenderHandler.h
 	render/SDLImage.h

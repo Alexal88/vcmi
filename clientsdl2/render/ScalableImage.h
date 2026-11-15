@@ -10,8 +10,10 @@
 #pragma once
 
 #include "IImage.h"
+#include "render/ICacheableAsset.h"
 #include "render/ImageLocator.h"
 #include "render/Colors.h"
+#include "lib/memory/MemoryBudget.h"
 
 #include "lib/Color.h"
 
@@ -45,7 +47,7 @@ struct ScalableImageParameters : boost::noncopyable
 	void adjustPalette(const SDL_Palette * originalPalette, EImageBlitMode blitMode, const ColorFilter & shifter, uint32_t colorsToSkipMask);
 };
 
-class ScalableImageShared final : public std::enable_shared_from_this<ScalableImageShared>, boost::noncopyable
+class ScalableImageShared final : public ICacheableAsset, public std::enable_shared_from_this<ScalableImageShared>, boost::noncopyable
 {
 	static constexpr int scalingSize = 5; // 0-4 range. TODO: switch to 1-4 since there is no '0' scaling
 	static constexpr int maxFlips = 4;
@@ -74,6 +76,7 @@ class ScalableImageShared final : public std::enable_shared_from_this<ScalableIm
 
 	/// 1x-4x images. body for 1x scaling is guaranteed to be loaded
 	std::array<ScaledImage, scalingSize> scaled;
+	std::weak_ptr<MemoryReclaimer> memoryReclaimer;
 
 	/// Locator of this image, for loading additional (e.g. upscaled) images
 	const SharedImageLocator locator;
@@ -93,6 +96,12 @@ public:
 
 	const SDL_Palette * getPalette() const;
 
+	/// Estimated memory footprint for the backend asset cache.
+	size_t bytesUsed() const override;
+	void releaseMemory() override;
+	void setMemoryReclaimer(const std::shared_ptr<MemoryReclaimer> & reclaimer);
+	std::weak_ptr<MemoryReclaimer> getMemoryReclaimer() const { return memoryReclaimer; }
+
 	std::shared_ptr<ScalableImageInstance> createImageReference();
 
 	void prepareEffectImage();
@@ -111,6 +120,7 @@ class ScalableImageInstance final : public IImage
 
 public:
 	ScalableImageInstance(const std::shared_ptr<ScalableImageShared> & image, EImageBlitMode blitMode);
+	~ScalableImageInstance() override;
 
 	void scaleTo(const Point & size, EScalingAlgorithm algorithm) override;
 	void exportBitmap(const boost::filesystem::path & path) const override;

@@ -406,6 +406,11 @@ static bool objectIsFlaggable(const CGObjectInstance * obj)
 	return obj->ID != Obj::BOAT && obj->ID != Obj::HERO && obj->getOwner() != PlayerColor::UNFLAGGABLE;
 }
 
+MapRendererObjects::MapRendererObjects(IRenderHandler & renderHandler)
+	: renderHandler(renderHandler)
+{
+}
+
 std::shared_ptr<CAnimation> MapRendererObjects::getBodyAnimation(const CGObjectInstance* obj)
 {
 	const auto & info = obj->appearance;
@@ -461,10 +466,13 @@ std::shared_ptr<CAnimation> MapRendererObjects::getAnimation(const AnimationPath
 	auto it = animations.find(key);
 
 	if(it != animations.end())
-		return it->second;
+	{
+		it->second.used = true;
+		return it->second.asset;
+	}
 
-	auto ret = ENGINE->renderHandler().loadAnimation(filename, mode);
-	animations[key] = ret;
+	auto ret = renderHandler.loadAnimation(filename, mode);
+	animations.emplace(key, VisibleAsset<CAnimation>{ret});
 
 	if(generateMovementGroups)
 	{
@@ -484,10 +492,13 @@ std::shared_ptr<IImage> MapRendererObjects::getImage(const ImagePath & filename)
 	auto it = images.find(filename);
 
 	if(it != images.end())
-		return it->second;
+	{
+		it->second.used = true;
+		return it->second.asset;
+	}
 
-	auto ret = ENGINE->renderHandler().loadImage(filename, EImageBlitMode::SIMPLE);
-	images[filename] = ret;
+	auto ret = renderHandler.loadImage(filename, EImageBlitMode::SIMPLE);
+	images.emplace(filename, VisibleAsset<IImage>{ret});
 
 	return ret;
 }
@@ -528,6 +539,19 @@ std::shared_ptr<CAnimation> MapRendererObjects::getOverlayAnimation(const CGObje
 	return nullptr;
 }
 
+ImagePath MapRendererObjects::getAttackImagePath(const IMapRendererContext & context, const CGObjectInstance * obj) const
+{
+	auto attackerPos = context.attackedMonsterDirection(obj);
+	if(attackerPos != -1)
+	{
+		const auto * creature = dynamic_cast<const CArmedInstance *>(obj);
+		auto const & creatureType = (*LIBRARY->creh)[creature->appearance->subid];
+		auto dir = std::vector<int>({1, 2, 7, 8});
+		return std::count(dir.begin(), dir.end(), attackerPos) ? creatureType->mapAttackFromRight : creatureType->mapAttackFromLeft;
+	}
+	return {};
+}
+
 std::shared_ptr<IImage> MapRendererObjects::getImageToRender(const IMapRendererContext & context, const CGObjectInstance * obj, const std::shared_ptr<CAnimation>& animation) const
 {
 	if(!animation)
@@ -537,17 +561,10 @@ std::shared_ptr<IImage> MapRendererObjects::getImageToRender(const IMapRendererC
 
 	if(animation->size(groupIndex) == 0)
 		return nullptr;
-	
-	auto attackerPos = context.attackedMonsterDirection(obj);
-	if(attackerPos != -1)
-	{
-		const auto * creature = dynamic_cast<const CArmedInstance *>(obj);
-		auto const & creatureType = (*LIBRARY->creh)[creature->appearance->subid];
-		auto dir = std::vector<int>({1, 2, 7, 8});
-		ImagePath imgPath = std::count(dir.begin(), dir.end(), attackerPos) ? creatureType->mapAttackFromRight : creatureType->mapAttackFromLeft;
-		if(!imgPath.empty())
-			return getImage(imgPath);
-	}
+
+	const auto attackImage = getAttackImagePath(context, obj);
+	if(!attackImage.empty())
+		return getImage(attackImage);
 
 	size_t frameIndex = context.objectImageIndex(obj->id, animation->size(groupIndex));
 
@@ -658,6 +675,18 @@ void MapRendererObjects::prepareFrame()
 {
 	checksumInfoCache.clear();
 	renderImageCache.clear();
+	for(auto & [key, entry] : animations)
+		entry.used = false;
+	for(auto & [key, entry] : images)
+		entry.used = false;
+}
+
+void MapRendererObjects::finishFrame()
+{
+	renderImageCache.clear();
+	checksumInfoCache.clear();
+	std::erase_if(animations, [](const auto & entry) { return !entry.second.used; });
+	std::erase_if(images, [](const auto & entry) { return !entry.second.used; });
 }
 
 const MapRendererObjects::ObjectImages & MapRendererObjects::getObjectImages(IMapRendererContext & context, const CGObjectInstance * object)
@@ -692,6 +721,17 @@ const MapRendererObjects::ObjectChecksumInfo & MapRendererObjects::getChecksumIn
 		return it->second;
 
 	ObjectChecksumInfo info;
+	// Unchanged tiles skip rendering, but their shadow, player color and boat waves
+	// still belong to the visible view. Resolve their owners once per object/pass.
+	getShadowAnimation(object);
+	getColorOverlayAnimation(object);
+	getOverlayAnimation(object);
+	if(!images.empty())
+	{
+		auto image = images.find(getAttackImagePath(context, object));
+		if(image != images.end())
+			image->second.used = true;
+	}
 
 	// The image index depends on the animation clock, which does not advance during a
 	// single pass, so the image - and therefore its size - is fixed for the whole pass.
@@ -942,10 +982,20 @@ uint8_t MapRendererPath::checksum(IMapRendererContext & context, const int3 & co
 	return selectImage(context, coordinates) & 0xff;
 }
 
+MapRenderer::MapRenderer()
+	: rendererObjects(ENGINE->renderHandler())
+{
+}
+
 void MapRenderer::prepareFrame(IMapRendererContext & context)
 {
 	rendererPath.prepareFrame(context);
 	rendererObjects.prepareFrame();
+}
+
+void MapRenderer::finishFrame()
+{
+	rendererObjects.finishFrame();
 }
 
 MapRenderer::TileChecksum MapRenderer::getTileChecksum(IMapRendererContext & context, const int3 & coordinates)

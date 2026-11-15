@@ -10,6 +10,8 @@
 #include "StdInc.h"
 #include "RenderHandler.h"
 
+#include <SDL_cpuinfo.h>
+
 #include "SDLImage.h"
 #include "ScalableImage.h"
 #include "FontChain.h"
@@ -51,6 +53,15 @@
 
 std::atomic<uint32_t> RenderHandler::placeholderDraws{0};
 
+static size_t assetCacheBudget()
+{
+	if(int configured = settings["video"]["assetCacheSize"].Integer(); configured > 0)
+		return static_cast<size_t>(configured) * 1024 * 1024;
+
+	const size_t systemBytes = static_cast<size_t>(SDL_GetSystemRAM()) * 1024 * 1024;
+	return std::clamp<size_t>(systemBytes / 16, 64u * 1024 * 1024, 512u * 1024 * 1024);
+}
+
 void RenderHandler::notifyPlaceholderDrawn()
 {
 	++placeholderDraws;
@@ -61,9 +72,34 @@ uint32_t RenderHandler::getPlaceholderDrawCount() const
 	return placeholderDraws;
 }
 
-RenderHandler::RenderHandler()
-	:assetGenerator(std::make_unique<AssetGenerator>())
+void RenderHandler::reclaimEvictedAssets()
 {
+	for(const auto & asset : retainedAssets->takeEvicted())
+		if(asset.use_count() == 1)
+			asset->releaseMemory();
+}
+
+uint64_t RenderHandler::reclaimMemory(MemoryBudget & budget)
+{
+	assert(std::this_thread::get_id() == ownerThread);
+	reclaimEvictedAssets();
+	return budget.reclaim(*cacheReclaimer);
+}
+
+RenderHandler::RenderHandler()
+	:ownerThread(std::this_thread::get_id()),
+	 assetGenerator(std::make_unique<AssetGenerator>())
+{
+	std::weak_ptr<MemoryBudgetedCache> weakCache = retainedAssets;
+	cacheReclaimer = std::make_shared<MemoryReclaimer>([weakCache](uint64_t requestedBytes) -> uint64_t
+	{
+		if(auto cache = weakCache.lock())
+			return cache->reclaimIdle(requestedBytes);
+		return 0;
+	});
+	const size_t budget = assetCacheBudget();
+	retainedAssets->setBudget(budget);
+	logGlobal->info("Asset cache budget: %d MiB", static_cast<int>(budget / 1024 / 1024));
 }
 
 RenderHandler::~RenderHandler() = default;
@@ -71,17 +107,20 @@ RenderHandler::~RenderHandler() = default;
 std::shared_ptr<CDefFile> RenderHandler::getAnimationFile(const AnimationPath & path)
 {
 	AnimationPath actualPath = boost::starts_with(path.getName(), "SPRITES") ? path : path.addPrefix("SPRITES/");
+	std::shared_ptr<CDefFile> cached;
 
 	{
 		std::lock_guard lock(animationCacheMutex);
 		auto it = animationFiles.find(actualPath);
 
 		if (it != animationFiles.end())
-		{
-			auto locked = it->second.lock();
-			if (locked)
-				return locked;
-		}
+			cached = it->second.lock();
+	}
+	if(cached)
+	{
+		retainedAssets->store(actualPath, cached);
+		cacheReclaimer->notifyReclaimableChange();
+		return cached;
 	}
 
 	if (!CResourceHandler::get()->existsResource(actualPath))
@@ -99,6 +138,8 @@ std::shared_ptr<CDefFile> RenderHandler::getAnimationFile(const AnimationPath & 
 
 		animationFiles[actualPath] = result;
 	}
+	retainedAssets->store(actualPath, result);
+	cacheReclaimer->notifyReclaimableChange();
 	
 	return result;
 }
@@ -271,15 +312,18 @@ ImageLocator RenderHandler::getLocatorForAnimationFrame(const AnimationPath & pa
 
 std::shared_ptr<ScalableImageShared> RenderHandler::loadImageImpl(const ImageLocator & locator)
 {
+	std::shared_ptr<ScalableImageShared> cached;
 	{
 		std::lock_guard lock(imageCacheMutex);
 		auto it = imageFiles.find(locator);
 		if (it != imageFiles.end())
-		{
-			auto locked = it->second.lock();
-			if (locked)
-				return locked;
-		}
+			cached = it->second.lock();
+	}
+	if(cached)
+	{
+		retainedAssets->store(locator, cached);
+		cacheReclaimer->notifyReclaimableChange();
+		return cached;
 	}
 
 	auto sdlImage = loadImageFromFileUncached(locator);
@@ -360,8 +404,13 @@ void RenderHandler::preloadPaletteShiftedFrames()
 
 void RenderHandler::storeCachedImage(const ImageLocator & locator, std::shared_ptr<ScalableImageShared> image)
 {
-	std::lock_guard lock(imageCacheMutex);
-	imageFiles[locator] = image;
+	image->setMemoryReclaimer(cacheReclaimer);
+	{
+		std::lock_guard lock(imageCacheMutex);
+		imageFiles[locator] = image;
+	}
+	retainedAssets->store(locator, image);
+	cacheReclaimer->notifyReclaimableChange();
 }
 
 std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocator & locator)

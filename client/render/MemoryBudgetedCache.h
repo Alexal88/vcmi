@@ -9,7 +9,7 @@
  */
 #pragma once
 
-#include "render/ICacheableAsset.h"
+#include "ICacheableAsset.h"
 #include "render/ImageLocator.h"
 
 /// Keeps recently used assets alive under a memory budget, so that an asset is not decoded
@@ -50,8 +50,8 @@ private:
 		while(usedBytes > budgetBytes && !order.empty())
 		{
 			Entry & oldest = order.back();
-			usedBytes -= oldest.bytes;
 			evictedAssets.push_back(std::move(oldest.value));
+			usedBytes -= oldest.bytes;
 			index.erase(oldest.key);
 			order.pop_back();
 		}
@@ -84,7 +84,15 @@ public:
 			if(it == index.end())
 			{
 				order.push_front(Entry{key, value, bytes});
-				index[key] = order.begin();
+				try
+				{
+					index.emplace(key, order.begin());
+				}
+				catch(...)
+				{
+					order.pop_front();
+					throw;
+				}
 			}
 			else
 			{
@@ -115,11 +123,11 @@ public:
 	{
 		std::lock_guard lock(mutex);
 
-		usedBytes = 0;
 		for(Entry & entry : order)
 		{
-			entry.bytes = entry.value->bytesUsed();
-			usedBytes += entry.bytes;
+			const size_t bytes = entry.value->bytesUsed();
+			usedBytes = usedBytes - entry.bytes + bytes;
+			entry.bytes = bytes;
 		}
 
 		evict();
@@ -133,6 +141,34 @@ public:
 		std::vector<std::shared_ptr<ICacheableAsset>> result;
 		result.swap(evictedAssets);
 		return result;
+	}
+
+	/// Drops cache-only assets up to the requested byte count. Destruction happens after the
+	/// index lock is released; assets with other owners remain pinned and are not touched.
+	uint64_t reclaimIdle(uint64_t requestedBytes = 0)
+	{
+		// splice transfers existing list nodes without allocating during pressure.
+		std::list<Entry> reclaimed;
+		uint64_t reclaimedBytes = 0;
+
+		{
+			std::lock_guard lock(mutex);
+			for(auto it = order.begin(); it != order.end() && (!requestedBytes || reclaimedBytes < requestedBytes);)
+			{
+				if(it->value.use_count() == 1)
+				{
+					reclaimedBytes += it->bytes;
+					usedBytes -= it->bytes;
+					index.erase(it->key);
+					auto retired = it++;
+					reclaimed.splice(reclaimed.end(), order, retired);
+				}
+				else
+					++it;
+			}
+		}
+
+		return reclaimedBytes;
 	}
 
 };

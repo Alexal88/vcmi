@@ -10,6 +10,7 @@
 #pragma once
 
 #include "ImageLocator.h"
+#include "lib/memory/MemoryBudget.h"
 
 class Services;
 
@@ -59,6 +60,10 @@ public:
 	/// Counts draws that fell back to the stretched stand-in of an unfinished upscale. A tile
 	/// whose count did not move was drawn from final images.
 	virtual uint32_t getPlaceholderDrawCount() const = 0;
+
+	/// Reclaims cache-only renderer assets at a safe rendering boundary. Test handlers may keep
+	/// the default no-op implementation.
+	virtual uint64_t reclaimMemory(MemoryBudget &) { return 0; }
 
 	/// Hands assets the memory cache gave up back what they can rebuild. Rendering thread only,
 	/// since freeing an image touches the same data a draw would read.

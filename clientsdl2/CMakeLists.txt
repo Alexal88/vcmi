@@ -76,6 +76,7 @@ set(vcmisdl2_HEADERS
 	render/CursorHardware.h
 	render/CursorSoftware.h
 	render/FontChain.h
+	../client/render/MemoryBudgetedCache.h
 	render/ScalableImage.h
 	render/RenderHandler.h
 	render/SDLImage.h

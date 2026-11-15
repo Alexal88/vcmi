@@ -58,6 +58,7 @@ set(test_SRCS
 		serializer/SaveFileTest.cpp
 
 		memory/MemoryBudgetTest.cpp
+		render/ScaleFallbackTest.cpp
 
 		map/CMapEditManagerTest.cpp
 		map/CMapFormatTest.cpp
@@ -327,6 +328,9 @@ if(ENABLE_CLIENT)
 		ClientTestMain.cpp
 		CVcmiTestConfig.cpp
 		gui/LocalizedRedrawTest.cpp
+		mapView/MapAssetOwnersTest.cpp
+		render/MemoryBudgetedCacheTest.cpp
+		render/AsyncImageAccountingTest.cpp
 		media/SoundReclamationTest.cpp
 		render/ScreenDamageTest.cpp
 		render/ScaledCanvasBlendTest.cpp

@@ -290,6 +290,17 @@ bool SDLImageShared::isLoading() const
 	return upscalingInProgress;
 }
 
+size_t SDLImageShared::bytesUsed() const
+{
+	if(upscalingInProgress.load(std::memory_order_acquire) || surf == nullptr)
+		return sizeof(SDLImageShared);
+
+	const size_t pixelBytes = static_cast<size_t>(surf->h) * surf->pitch / surf->refcount;
+	const size_t paletteBytes = surf->format->palette
+		? static_cast<size_t>(surf->format->palette->ncolors) * sizeof(SDL_Color) : 0;
+	return sizeof(SDLImageShared) + pixelBytes + paletteBytes;
+}
+
 void SDLImageShared::setAsyncUpscale(bool on)
 {
 	asyncUpscale = on;

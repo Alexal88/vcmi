@@ -246,6 +246,8 @@ void MapViewCache::update(const std::shared_ptr<IMapRendererContext> & context)
 		for(int x = dimensions.left(); x < dimensions.right(); ++x)
 			updateTile(context, {x, y, model->getLevel()});
 
+	mapRenderer->finishFrame();
+
 	drainingAnimationBurst = animatedTilesDirty > animatedTilesRedrawn;
 	animatedTilesDirtyBefore = animatedTilesDirty;
 
@@ -487,10 +489,9 @@ void MapViewCache::exportMapLevel(const std::shared_ptr<IMapRendererContext> & c
 	PngStripWriter writer(path, mapSize.x * tileSize.x, mapSize.y * tileSize.y);
 	std::vector<uint8_t> pixels;
 
-	mapRenderer->prepareFrame(*context);
-
 	for(int stripY = 0; stripY < mapSize.y; stripY += stripHeight)
 	{
+		mapRenderer->prepareFrame(*context);
 		const int rows = std::min(stripHeight, mapSize.y - stripY);
 
 		// ignores the screen scaling, which would multiply the size of an already huge image
@@ -505,6 +506,7 @@ void MapViewCache::exportMapLevel(const std::shared_ptr<IMapRendererContext> & c
 				mapRenderer->renderTile(*context, tile, int3(x, stripY + y, level), false);
 			}
 		}
+		mapRenderer->finishFrame();
 
 		if(context->filterGrayscale())
 			target.applyGrayscale();
