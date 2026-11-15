@@ -457,6 +457,8 @@ void ScreenHandler::initializeScreenBuffers()
 	//No blending for screen itself. Required for proper cursor rendering.
 	SDL_SetSurfaceBlendMode(screen, SDL_BLENDMODE_NONE);
 
+	screenDamage->resize(logicalSize.x, logicalSize.y);
+	screenDamage->invalidate();
 	screenTexture = SDL_CreateTexture(mainRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, logicalSize.x, logicalSize.y);
 
 	if(nullptr == screenTexture)
@@ -683,7 +685,7 @@ void ScreenHandler::clearScreen()
 
 Canvas ScreenHandler::getScreenCanvas() const
 {
-	return Canvas::createFromSurface(screen, CanvasScalingPolicy::AUTO);
+	return Canvas::createFromSurface(screen, CanvasScalingPolicy::AUTO, screenDamage);
 }
 
 Canvas ScreenHandler::getLayerCanvas(GpuRenderLayer)
@@ -701,10 +703,19 @@ void ScreenHandler::updateScreenTexture()
 {
 	if(colorScheme == ColorScheme::NONE)
 	{
-		SDL_UpdateTexture(screenTexture, nullptr, screen->pixels, screen->pitch);
+		const auto region = screenDamage->consume();
+		if(region)
+		{
+			const SDL_Rect area{region->x, region->y, region->w, region->h};
+			const auto * pixels = static_cast<const uint8_t *>(screen->pixels)
+				+ size_t(region->y) * screen->pitch + size_t(region->x) * 4;
+			if(!(SDL_UpdateTexture(screenTexture, &area, pixels, screen->pitch) == 0))
+				screenDamage->invalidate(); // Retry the complete image after an upload failure.
+		}
 		return;
 	}
 
+	screenDamage->invalidate();
 	SDL_Surface * screenScheme = SDL_ConvertSurface(screen, screen->format, screen->flags);
 	if(colorScheme == ColorScheme::GRAYSCALE)
 		CSDL_Ext::convertToGrayscale(screenScheme, Rect(0, 0, screen->w, screen->h));

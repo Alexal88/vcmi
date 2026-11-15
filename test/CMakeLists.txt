@@ -327,6 +327,8 @@ if(ENABLE_CLIENT)
 		ClientTestMain.cpp
 		CVcmiTestConfig.cpp
 		gui/LocalizedRedrawTest.cpp
+		render/ScreenDamageTest.cpp
+		render/ScaledCanvasBlendTest.cpp
 	)
 	target_include_directories(vcmiclienttest PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 	target_link_libraries(vcmiclienttest PRIVATE gtest gmock vcmiclientcommon)

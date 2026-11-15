@@ -9,6 +9,7 @@
  */
 
 #pragma once
+#include "render/ScreenDamage.h"
 
 #include "lib/Point.h"
 #include "IScreenHandler.h"
@@ -74,6 +75,7 @@ class ScreenHandler final : public IScreenHandler
 	/// of the next frame, which is where the layer may actually be cleared.
 	std::atomic<uint32_t> layerReleasedMask{0};
 	SDL_Surface * screen = nullptr;
+	std::shared_ptr<ScreenDamage> screenDamage = std::make_shared<ScreenDamage>();
 
 	/// Window size the buffers above were built for. SDL applies window changes
 	/// asynchronously, so it can differ from the window we are actually drawing into.

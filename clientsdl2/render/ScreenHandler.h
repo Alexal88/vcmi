@@ -9,6 +9,7 @@
  */
 
 #pragma once
+#include "render/ScreenDamage.h"
 
 #include "lib/Point.h"
 #include "IScreenHandler.h"
@@ -50,6 +51,7 @@ class ScreenHandler final : public IScreenHandler
 	SDL_Window * mainWindow = nullptr;
 	SDL_Texture * screenTexture = nullptr;
 	SDL_Surface * screen = nullptr;
+	std::shared_ptr<ScreenDamage> screenDamage = std::make_shared<ScreenDamage>();
 
 	EUpscalingFilter upscalingFilter = EUpscalingFilter::AUTO;
 	ColorScheme colorScheme = ColorScheme::NONE;

@@ -33,6 +33,7 @@ Canvas::Canvas(SDL_Surface * surface, CanvasScalingPolicy scalingPolicy):
 
 Canvas::Canvas(const Canvas & other):
 	scalingPolicy(other.scalingPolicy),
+	damage(other.damage),
 	surface(other.surface),
 	renderArea(other.renderArea)
 {
@@ -41,6 +42,7 @@ Canvas::Canvas(const Canvas & other):
 
 Canvas::Canvas(Canvas && other):
 	scalingPolicy(other.scalingPolicy),
+	damage(other.damage),
 	surface(other.surface),
 	renderArea(other.renderArea)
 {
@@ -80,9 +82,11 @@ Point Canvas::transformSize(const Point & input)
 	return input * getScalingFactor();
 }
 
-Canvas Canvas::createFromSurface(SDL_Surface * surface, CanvasScalingPolicy scalingPolicy)
+Canvas Canvas::createFromSurface(SDL_Surface * surface, CanvasScalingPolicy scalingPolicy, std::shared_ptr<ScreenDamage> damage)
 {
-	return Canvas(surface, scalingPolicy);
+	Canvas result(surface, scalingPolicy);
+	result.damage = std::move(damage);
+	return result;
 }
 
 void Canvas::applyTransparency(bool on)
@@ -95,6 +99,7 @@ void Canvas::applyTransparency(bool on)
 
 void Canvas::applyGrayscale()
 {
+	markUnknownWrite();
 	CSDL_Ext::convertToGrayscale(surface, renderArea);
 }
 
@@ -105,16 +110,19 @@ Canvas::~Canvas()
 
 void Canvas::draw(IVideoInstance & video, const Point & pos)
 {
+	markUnknownWrite();
 	video.show(pos, surface);
 }
 
 void Canvas::draw(const IImage& image, const Point & pos)
 {
+	markUnknownWrite();
 	image.draw(surface, transformPos(pos), nullptr, getScalingFactor());
 }
 
 void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos)
 {
+	markUnknownWrite();
 	assert(image);
 	if (image)
 		image->draw(surface, transformPos(pos), nullptr, getScalingFactor());
@@ -122,6 +130,7 @@ void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos)
 
 void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos, const Rect & sourceRect)
 {
+	markUnknownWrite();
 	Rect realSourceRect = sourceRect * getScalingFactor();
 	assert(image);
 	if (image)
@@ -130,11 +139,13 @@ void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos, const
 
 void Canvas::draw(const Canvas & image, const Point & pos)
 {
+	markDamage(Rect(transformPos(pos), image.renderArea.dimensions()));
 	CSDL_Ext::blitSurface(image.surface, image.renderArea, surface, transformPos(pos));
 }
 
 void Canvas::drawTransparent(const Canvas & image, const Point & pos, double transparency)
 {
+	markDamage(Rect(transformPos(pos), image.renderArea.dimensions()));
 	SDL_BlendMode oldMode;
 
 	SDL_GetSurfaceBlendMode(image.surface, &oldMode);
@@ -147,23 +158,27 @@ void Canvas::drawTransparent(const Canvas & image, const Point & pos, double tra
 
 void Canvas::drawScaled(const Canvas & image, const Point & pos, const Point & targetSize)
 {
+	markDamage(Rect(transformPos(pos), transformSize(targetSize)));
 	SDL_Rect targetRect = CSDL_Ext::toSDL(Rect(transformPos(pos), transformSize(targetSize)));
 	SDL_BlitScaled(image.surface, nullptr, surface, &targetRect);
 }
 
 void Canvas::drawPoint(const Point & dest, const ColorRGBA & color)
 {
+	markDamage(Rect(transformPos(dest), Point(1, 1)));
 	Point point = transformPos(dest);
 	CSDL_Ext::putPixelWithoutRefreshIfInSurf(surface, point.x, point.y, color.r, color.g, color.b, color.a);
 }
 
 void Canvas::drawLine(const Point & from, const Point & dest, const ColorRGBA & colorFrom, const ColorRGBA & colorDest)
 {
+	markUnknownWrite();
 	CSDL_Ext::drawLine(surface, transformPos(from), transformPos(dest), CSDL_Ext::toSDL(colorFrom), CSDL_Ext::toSDL(colorDest), getScalingFactor());
 }
 
 void Canvas::drawBorder(const Rect & target, const ColorRGBA & color, int width)
 {
+	markUnknownWrite();
 	Rect realTarget = target * getScalingFactor() + renderArea.topLeft();
 
 	CSDL_Ext::drawBorder(surface, realTarget.x, realTarget.y, realTarget.w, realTarget.h, CSDL_Ext::toSDL(color), width * getScalingFactor());
@@ -171,6 +186,7 @@ void Canvas::drawBorder(const Rect & target, const ColorRGBA & color, int width)
 
 void Canvas::drawBorderDashed(const Rect & target, const ColorRGBA & color)
 {
+	markUnknownWrite();
 	Rect realTarget = target * getScalingFactor() + renderArea.topLeft();
 
 	CSDL_Ext::drawLineDashed(surface, realTarget.topLeft(),    realTarget.topRight(),    CSDL_Ext::toSDL(color));
@@ -181,6 +197,7 @@ void Canvas::drawBorderDashed(const Rect & target, const ColorRGBA & color)
 
 void Canvas::drawText(const Point & position, const EFonts & font, const ColorRGBA & colorDest, ETextAlignment alignment, const std::string & text )
 {
+	markUnknownWrite();
 	const auto & fontPtr = ENGINE->renderHandler().loadFont(font);
 
 	switch (alignment)
@@ -194,6 +211,7 @@ void Canvas::drawText(const Point & position, const EFonts & font, const ColorRG
 
 void Canvas::drawText(const Point & position, const EFonts & font, const ColorRGBA & colorDest, ETextAlignment alignment, const std::vector<std::string> & text )
 {
+	markUnknownWrite();
 	const auto & fontPtr = ENGINE->renderHandler().loadFont(font);
 
 	switch (alignment)
@@ -207,6 +225,7 @@ void Canvas::drawText(const Point & position, const EFonts & font, const ColorRG
 
 void Canvas::drawColor(const Rect & target, const ColorRGBA & color)
 {
+	markDamage(Rect(transformPos(target.topLeft()), transformSize(target.dimensions())));
 	Rect realTarget = target * getScalingFactor() + renderArea.topLeft();
 
 	CSDL_Ext::fillRect(surface, realTarget, CSDL_Ext::toSDL(color));
@@ -214,6 +233,7 @@ void Canvas::drawColor(const Rect & target, const ColorRGBA & color)
 
 void Canvas::drawColorBlended(const Rect & target, const ColorRGBA & color)
 {
+	markDamage(Rect(transformPos(target.topLeft()), transformSize(target.dimensions())));
 	Rect realTarget = target * getScalingFactor() + renderArea.topLeft();
 
 	CSDL_Ext::fillRectBlended(surface, realTarget, CSDL_Ext::toSDL(color));
@@ -221,6 +241,7 @@ void Canvas::drawColorBlended(const Rect & target, const ColorRGBA & color)
 
 void Canvas::fillTexture(const std::shared_ptr<IImage>& image)
 {
+	markUnknownWrite();
 	assert(image);
 	if (!image)
 		return;
@@ -255,4 +276,14 @@ CanvasClipRectGuard::CanvasClipRectGuard(Canvas & canvas, const Rect & rect): su
 CanvasClipRectGuard::~CanvasClipRectGuard()
 {
 	CSDL_Ext::setClipRect(surf, oldRect);
+}
+
+void Canvas::markDamage(const Rect & area)
+{
+	if(damage) damage->add(area.x, area.y, area.w, area.h);
+}
+
+void Canvas::markUnknownWrite()
+{
+	if(damage) damage->invalidate();
 }

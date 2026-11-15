@@ -50,6 +50,7 @@ Canvas::Canvas(SDL_Surface * surface, CanvasScalingPolicy scalingPolicy):
 
 Canvas::Canvas(const Canvas & other):
 	scalingPolicy(other.scalingPolicy),
+	damage(other.damage),
 	surface(other.surface),
 	renderTarget(other.renderTarget),
 	renderArea(other.renderArea)
@@ -60,6 +61,7 @@ Canvas::Canvas(const Canvas & other):
 
 Canvas::Canvas(Canvas && other):
 	scalingPolicy(other.scalingPolicy),
+	damage(other.damage),
 	surface(other.surface),
 	renderTarget(other.renderTarget),
 	ownsRenderTarget(other.ownsRenderTarget),
@@ -116,9 +118,11 @@ Canvas::Canvas(SDL_Texture * renderTarget, const Point & size, CanvasScalingPoli
 {
 }
 
-Canvas Canvas::createFromSurface(SDL_Surface * surface, CanvasScalingPolicy scalingPolicy)
+Canvas Canvas::createFromSurface(SDL_Surface * surface, CanvasScalingPolicy scalingPolicy, std::shared_ptr<ScreenDamage> damage)
 {
-	return Canvas(surface, scalingPolicy);
+	Canvas result(surface, scalingPolicy);
+	result.damage = std::move(damage);
+	return result;
 }
 
 Canvas Canvas::createFromRenderTarget(SDL_Texture * renderTarget, const Point & size, CanvasScalingPolicy scalingPolicy)
@@ -225,6 +229,7 @@ void Canvas::applyTransparency(bool on)
 
 void Canvas::applyGrayscale()
 {
+	markUnknownWrite();
 	if(renderTarget)
 		return; // no GPU equivalent; only the puzzle map needs this and it stays software
 
@@ -256,6 +261,7 @@ void Canvas::drawViaScratchSurface(const Point & pos, const Point & size, const 
 
 void Canvas::draw(IVideoInstance & video, const Point & pos)
 {
+	markUnknownWrite();
 	if(renderTarget)
 	{
 		bindRenderTarget();
@@ -271,6 +277,7 @@ void Canvas::draw(IVideoInstance & video, const Point & pos)
 
 void Canvas::draw(const IImage& image, const Point & pos)
 {
+	markUnknownWrite();
 	if(renderTarget)
 	{
 		bindRenderTarget();
@@ -286,6 +293,7 @@ void Canvas::draw(const IImage& image, const Point & pos)
 
 void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos)
 {
+	markUnknownWrite();
 	assert(image);
 	if (!image)
 		return;
@@ -303,6 +311,7 @@ void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos)
 
 void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos, const Rect & sourceRect)
 {
+	markUnknownWrite();
 	Rect realSourceRect = sourceRect * getScalingFactor();
 	assert(image);
 	if (!image)
@@ -321,6 +330,7 @@ void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos, const
 
 void Canvas::draw(const Canvas & image, const Point & pos)
 {
+	markDamage(Rect(transformPos(pos), image.renderArea.dimensions()));
 	if(renderTarget)
 	{
 		copyFromCanvas(image, Rect(transformPos(pos), image.renderArea.dimensions()), SDL_BLENDMODE_NONE, SDL_ALPHA_OPAQUE);
@@ -332,6 +342,7 @@ void Canvas::draw(const Canvas & image, const Point & pos)
 
 void Canvas::drawTransparent(const Canvas & image, const Point & pos, double transparency)
 {
+	markDamage(Rect(transformPos(pos), image.renderArea.dimensions()));
 	if(renderTarget)
 	{
 		copyFromCanvas(image, Rect(transformPos(pos), image.renderArea.dimensions()), SDL_BLENDMODE_BLEND, 255 * transparency);
@@ -350,12 +361,16 @@ void Canvas::drawTransparent(const Canvas & image, const Point & pos, double tra
 
 void Canvas::drawScaled(const Canvas & image, const Point & pos, const Point & targetSize)
 {
+	markDamage(Rect(transformPos(pos), transformSize(targetSize)));
 	// SDL_BlitSurfaceScaled is a software scaler - expensive on large areas.
 	Rect targetArea(transformPos(pos), transformSize(targetSize));
 
 	if(renderTarget)
 	{
-		copyFromCanvas(image, targetArea, SDL_BLENDMODE_NONE, SDL_ALPHA_OPAQUE);
+		SDL_BlendMode blendMode = SDL_BLENDMODE_NONE;
+		if(image.surface)
+			SDL_GetSurfaceBlendMode(image.surface, &blendMode);
+		copyFromCanvas(image, targetArea, blendMode, SDL_ALPHA_OPAQUE);
 		return;
 	}
 
@@ -365,6 +380,7 @@ void Canvas::drawScaled(const Canvas & image, const Point & pos, const Point & t
 
 void Canvas::drawPoint(const Point & dest, const ColorRGBA & color)
 {
+	markDamage(Rect(transformPos(dest), Point(1, 1)));
 	SDL_Renderer * renderer = GpuResources::get().renderer();
 
 	Point point = transformPos(dest);
@@ -382,6 +398,7 @@ void Canvas::drawPoint(const Point & dest, const ColorRGBA & color)
 
 void Canvas::drawLine(const Point & from, const Point & dest, const ColorRGBA & colorFrom, const ColorRGBA & colorDest)
 {
+	markUnknownWrite();
 	SDL_Renderer * renderer = GpuResources::get().renderer();
 
 	if(renderTarget)
@@ -430,6 +447,7 @@ void Canvas::drawLine(const Point & from, const Point & dest, const ColorRGBA & 
 
 void Canvas::drawBorder(const Rect & target, const ColorRGBA & color, int width)
 {
+	markUnknownWrite();
 	SDL_Renderer * renderer = GpuResources::get().renderer();
 
 	Rect realTarget = target * getScalingFactor() + renderArea.topLeft();
@@ -453,6 +471,7 @@ void Canvas::drawBorder(const Rect & target, const ColorRGBA & color, int width)
 
 void Canvas::drawBorderDashed(const Rect & target, const ColorRGBA & color)
 {
+	markUnknownWrite();
 	SDL_Renderer * renderer = GpuResources::get().renderer();
 
 	Rect realTarget = target * getScalingFactor() + renderArea.topLeft();
@@ -492,6 +511,7 @@ void Canvas::drawBorderDashed(const Rect & target, const ColorRGBA & color)
 
 void Canvas::drawText(const Point & position, const EFonts & font, const ColorRGBA & colorDest, ETextAlignment alignment, const std::string & text )
 {
+	markUnknownWrite();
 	if(renderTarget)
 	{
 		// The font stack writes glyphs into a surface, which a render target cannot accept,
@@ -521,6 +541,7 @@ void Canvas::drawText(const Point & position, const EFonts & font, const ColorRG
 
 void Canvas::drawText(const Point & position, const EFonts & font, const ColorRGBA & colorDest, ETextAlignment alignment, const std::vector<std::string> & text )
 {
+	markUnknownWrite();
 	if(renderTarget)
 	{
 		// reuse the single-line GPU path per line, stepping down by the font's line height
@@ -548,6 +569,7 @@ void Canvas::drawText(const Point & position, const EFonts & font, const ColorRG
 
 void Canvas::drawColor(const Rect & target, const ColorRGBA & color)
 {
+	markDamage(Rect(transformPos(target.topLeft()), transformSize(target.dimensions())));
 	SDL_Renderer * renderer = GpuResources::get().renderer();
 
 	Rect realTarget = target * getScalingFactor() + renderArea.topLeft();
@@ -567,6 +589,7 @@ void Canvas::drawColor(const Rect & target, const ColorRGBA & color)
 
 void Canvas::drawColorBlended(const Rect & target, const ColorRGBA & color)
 {
+	markDamage(Rect(transformPos(target.topLeft()), transformSize(target.dimensions())));
 	SDL_Renderer * renderer = GpuResources::get().renderer();
 
 	Rect realTarget = target * getScalingFactor() + renderArea.topLeft();
@@ -586,6 +609,7 @@ void Canvas::drawColorBlended(const Rect & target, const ColorRGBA & color)
 
 void Canvas::fillTexture(const std::shared_ptr<IImage>& image)
 {
+	markUnknownWrite();
 	assert(image);
 	if (!image)
 		return;
@@ -705,4 +729,14 @@ CanvasClipRectGuard::~CanvasClipRectGuard()
 	}
 
 	CSDL_Ext::setClipRect(surf, oldRect);
+}
+
+void Canvas::markDamage(const Rect & area)
+{
+	if(damage) damage->add(area.x, area.y, area.w, area.h);
+}
+
+void Canvas::markUnknownWrite()
+{
+	if(damage) damage->invalidate();
 }

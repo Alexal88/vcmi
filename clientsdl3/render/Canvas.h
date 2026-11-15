@@ -12,6 +12,7 @@
 #include "gui/TextAlignment.h"
 #include "lib/Rect.h"
 #include "lib/Color.h"
+#include "render/ScreenDamage.h"
 
 struct SDL_Surface;
 struct SDL_Texture;
@@ -33,6 +34,9 @@ class Canvas
 
 	/// Upscaler awareness. Must be first member for initialization
 	CanvasScalingPolicy scalingPolicy;
+	std::shared_ptr<ScreenDamage> damage;
+	void markDamage(const Rect & area);
+	void markUnknownWrite();
 
 	/// Target surface. Null when this canvas draws onto a GPU render target instead.
 	SDL_Surface * surface;
@@ -90,7 +94,7 @@ public:
 
 	/// constructs canvas using existing surface. Caller maintains ownership on the surface
 	/// Compatibility method. AVOID USAGE. To be removed once SDL abstraction layer is finished.
-	static Canvas createFromSurface(SDL_Surface * surface, CanvasScalingPolicy scalingPolicy);
+	static Canvas createFromSurface(SDL_Surface * surface, CanvasScalingPolicy scalingPolicy, std::shared_ptr<ScreenDamage> damage = {});
 
 	/// constructs canvas drawing onto a GPU render target of the given size in logical units
 	static Canvas createFromRenderTarget(SDL_Texture * renderTarget, const Point & size, CanvasScalingPolicy scalingPolicy);
