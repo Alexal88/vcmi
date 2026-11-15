@@ -8,6 +8,7 @@
  *
  */
 #include "StdInc.h"
+#include "CVcmiTestConfig.h"
 
 #include "../../lib/filesystem/CMemoryBuffer.h"
 #include "../../lib/filesystem/Filesystem.h"
@@ -22,7 +23,7 @@
 
 static void saveTestMap(CMemoryBuffer & serializeBuffer, const std::string & filename)
 {
-	auto path = VCMIDirs::get().userDataPath() / filename;
+	auto path = CVcmiTestConfig::dataDirectory() / filename;
 	boost::filesystem::remove(path);
 	std::ofstream tmp(path.c_str(), std::ofstream::binary);
 

@@ -12,9 +12,30 @@
 #include "CVcmiTestConfig.h"
 
 #include "../lib/GameLibrary.h"
+#include "../lib/filesystem/Filesystem.h"
+#include "../lib/filesystem/CFilesystemLoader.h"
+
+boost::filesystem::path CVcmiTestConfig::testDataDirectory;
+
+const boost::filesystem::path & CVcmiTestConfig::dataDirectory()
+{
+	assert(!testDataDirectory.empty());
+	return testDataDirectory;
+}
 
 void CVcmiTestConfig::SetUp()
 {
+	testDataDirectory = boost::filesystem::temp_directory_path() / boost::filesystem::unique_path("vcmi-tests-%%%%-%%%%-%%%%-%%%%");
+	ASSERT_TRUE(boost::filesystem::create_directory(testDataDirectory));
+	ownsDataDirectory = true;
+	boost::filesystem::create_directories(testDataDirectory / "config");
+	boost::filesystem::create_directories(testDataDirectory / "Saves");
+	CResourceHandler::initialize();
+	CResourceHandler::removeFilesystem("root", "config");
+	CResourceHandler::addFilesystem("root", "config", std::make_unique<CFilesystemLoader>("CONFIG/", testDataDirectory / "config"));
+	CResourceHandler::removeFilesystem("local", "saves");
+	CResourceHandler::addFilesystem("local", "saves", std::make_unique<CFilesystemLoader>("SAVES/", testDataDirectory / "Saves"));
+
 	// useTestPreset activates the core+vcmi+vcmi-test preset (config/testModSettings.json),
 	// so tests are independent of the developer's active mods and never overwrite the real
 	// modSettings.json. The vcmi-test mod supplies all fixtures and flips on the HOTA map
@@ -28,6 +49,10 @@ void CVcmiTestConfig::SetUp()
 
 void CVcmiTestConfig::TearDown()
 {
-	std::cout << "Ending global test tear-down." << std::endl;
+	setGameLibrary(nullptr);
+	CResourceHandler::destroy();
+	if(ownsDataDirectory)
+		boost::filesystem::remove_all(testDataDirectory);
+	testDataDirectory.clear();
 }
 

@@ -9,6 +9,7 @@
  */
 
 #include "StdInc.h"
+#include "CVcmiTestConfig.h"
 #include "TinyH3MBuilder.h"
 
 #include "TinyH3MWriter.h"
@@ -802,7 +803,7 @@ std::vector<uint8_t> TinyH3MBuilder::buildAndDump(const std::string & testName)
 	mapName = testName; // so the map identifies its originating test when opened in the editor
 	auto bytes = build();
 
-	const auto dir = VCMIDirs::get().userCachePath() / "testMaps";
+	const auto dir = CVcmiTestConfig::dataDirectory() / "testMaps";
 	boost::filesystem::create_directories(dir);
 	const auto path = dir / (testName + ".h3m");
 

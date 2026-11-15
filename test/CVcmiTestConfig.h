@@ -14,7 +14,11 @@
 /// Global setup/tear down class for unit tests.
 class CVcmiTestConfig : public ::testing::Environment
 {
+	static boost::filesystem::path testDataDirectory;
+	bool ownsDataDirectory = false;
+
 public:
+	static const boost::filesystem::path & dataDirectory();
 	void SetUp() override;
 	void TearDown() override;
 };
