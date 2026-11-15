@@ -4,6 +4,9 @@ The changes are independent owner-level topics rather than a device profile.
 They do not require a particular map, mod collection, private graphics bank or
 save modification.
 
+The [iPad mini 2 case study](Constrained_Device_Case_Study.md) records the device
+goal, tested hypotheses, player acceptance and their relation to this series.
+
 | Topic | Owner / switch | Compatibility and fallback |
 | --- | --- | --- |
 | Resource-directory deduplication | Filesystem mount construction | Preserve last-loader priority and distinct mounts/symlink spellings. |
