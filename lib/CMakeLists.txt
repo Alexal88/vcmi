@@ -406,6 +406,7 @@ set(lib_HEADERS
 
 	logging/CBasicLogConfigurator.h
 	logging/CLogger.h
+	logging/SessionLogArchive.h
 	logging/VisualLogger.h
 
 	network/HttpDownloader.h

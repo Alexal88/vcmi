@@ -59,6 +59,7 @@ set(test_SRCS
 
 		render/ScaleFallbackTest.cpp
 		memory/MemoryBudgetTest.cpp
+		logging/SessionLogArchiveTest.cpp
 
 		map/CMapEditManagerTest.cpp
 		map/CMapFormatTest.cpp

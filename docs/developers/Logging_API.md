@@ -20,6 +20,16 @@ Some notes:
 - There are two methods `configure` and `configureDefault` of the class `CBasicLogConfigurator` to initialize and setup the logging system. The latter one setups default logging and isn't dependent on VCMI's filesystem, whereas the first one setups logging based on the user's settings which can be configured in the settings.json.
 - The methods `isDebugEnabled` and `isTraceEnabled` return true if a log record of level debug respectively trace will be logged. This can be useful if composing the log message is a expensive task and performance is important.
 
+### Session log retention
+
+On POSIX systems, the first file target copies the previous regular log to a collision-safe `*.session-*.txt` file in the same directory, then starts the new active log. The source descriptor remains exclusively locked through copying and truncation; the new archive also stays locked until truncation commits. The launcher’s existing `*.txt` log export includes these archived sessions.
+
+Retention targets at most 8 archived files and 32 MiB per log basename. It reopens each candidate, verifies its device/inode and holds its exclusive lock through removal. Participating VCMI processes serialize startup and retention through a directory lock. Active, replaced or uninspectable files prevent destructive cleanup; if the limits cannot be met, the source is preserved by appending. A preserved active log can grow beyond archive limits.
+
+Directory traversal, listing, copying and deletion use pinned descriptors and reject user-created symlink ancestors, symlink leaves and non-regular files. Darwin's root-owned `/var`, `/tmp` and `/etc` aliases are validated and accessed through their physical `/private` directories. A filesystem that cannot support the required directory locking leaves file logging disabled; console logging remains available. Advisory locks coordinate VCMI processes, not unrelated programs that mutate the log directory without following this protocol.
+
+Windows currently uses append-only file targets and performs no session archival or retention. Each local-drive parent component is checked for reparse points and held without write/delete sharing while opening the regular leaf. An unsafe, unpinnable or unsupported parent chain, including UNC/device paths, leaves the file target unopened. Concurrent writers choose separate collision-safe session paths. Native Windows compilation and runtime checks are required before enabling destructive Windows rotation.
+
 ## Usage
 
 ### Setup settings.json
