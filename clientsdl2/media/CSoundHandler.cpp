@@ -15,6 +15,8 @@
 #include "lib/filesystem/Filesystem.h"
 #include "lib/CRandomGenerator.h"
 
+#include <limits>
+
 #include <SDL_mixer.h>
 
 #define VCMI_SOUND_NAME(x)
@@ -62,22 +64,118 @@ void CSoundHandler::MixChunkDeleter::operator()(Mix_Chunk * ptr)
 
 CSoundHandler::~CSoundHandler()
 {
+	auto state = completion;
+	std::lock_guard lock(state->mutexCache);
 	if(isInitialized())
 	{
 		Mix_ChannelFinished(nullptr);
 		Mix_HaltChannel(-1);
 
 		soundChunks.clear();
-		uncachedPlayingChunks.clear();
+		playingChunks.clear();
+		state->chunks.clear();
 	}
+	completion.reset();
 }
 
-Mix_Chunk * CSoundHandler::getSoundChunkCached(const AudioPath & sound)
+uint64_t CSoundHandler::chunkBytes(const MixChunkPtr & chunk)
 {
-	if (soundChunks.find(sound) == soundChunks.end())
-		soundChunks[sound].first = getSoundChunk(sound);
+	return chunk->alen;
+}
 
-	return soundChunks[sound].first.get();
+uint64_t CSoundHandler::drainFinishedChunks(CompletionState & state)
+{
+	std::vector<FinishedChunk> completed;
+	{
+		std::lock_guard lock(state.mutex);
+		completed.swap(state.chunks);
+	}
+	uint64_t released = 0;
+	for(auto & finished : completed)
+	{
+		auto & chunk = finished.chunk;
+		if(chunk.use_count() == 1)
+			released += chunkBytes(chunk);
+		chunk.reset();
+	}
+	if(!completed.empty())
+		state.reclaimer.notifyReclaimableChange();
+	return released;
+}
+
+uint64_t CSoundHandler::collectFinishedChunks()
+{
+	const uint64_t released = drainFinishedChunks(*completion);
+	std::erase_if(soundChunks, [](const auto & entry) { return entry.second.decoded.expired(); });
+	return released;
+}
+
+uint64_t CSoundHandler::releaseUnusedChunks(uint64_t requestedBytes)
+{
+	std::lock_guard lock(completion->mutexCache);
+	uint64_t released = collectFinishedChunks();
+	for(auto it = soundChunks.begin(); it != soundChunks.end() && (!requestedBytes || released < requestedBytes);)
+	{
+		const auto & entry = it->second;
+		if(entry.retained && entry.retained.use_count() == 1)
+		{
+			released += entry.bytes;
+			retainedBytes -= entry.bytes;
+			--retainedSounds;
+			it = soundChunks.erase(it);
+		}
+		else
+			++it;
+	}
+	return released;
+}
+
+uint64_t CSoundHandler::reclaimMemory(MemoryBudget & budget)
+{
+	assert(std::this_thread::get_id() == ownerThread);
+	return budget.reclaim(completion->reclaimer);
+}
+
+CSoundHandler::MixChunkPtr CSoundHandler::getSoundChunkCached(const AudioPath & sound)
+{
+	collectFinishedChunks();
+	if(auto it = soundChunks.find(sound); it != soundChunks.end())
+		if(auto chunk = it->second.decoded.lock())
+			return chunk;
+
+	auto chunk = getSoundChunk(sound);
+	if(!chunk)
+		return {};
+
+	const uint64_t bytes = chunkBytes(chunk);
+	if(bytes && bytes <= MAX_RETAINED_PCM_BYTES)
+	{
+		for(auto it = soundChunks.begin(); it != soundChunks.end()
+			&& (retainedBytes > MAX_RETAINED_PCM_BYTES - bytes || retainedSounds >= MAX_RETAINED_SOUNDS);)
+		{
+			const auto & entry = it->second;
+			if(entry.retained && entry.retained.use_count() == 1)
+			{
+				retainedBytes -= entry.bytes;
+				--retainedSounds;
+				it = soundChunks.erase(it);
+			}
+			else
+				++it;
+		}
+	}
+
+	CachedChunk entry{chunk, {}, bytes};
+	if(bytes && bytes <= MAX_RETAINED_PCM_BYTES && retainedBytes <= MAX_RETAINED_PCM_BYTES - bytes
+		&& retainedSounds < MAX_RETAINED_SOUNDS)
+	{
+		entry.retained = chunk;
+		retainedBytes += bytes;
+		++retainedSounds;
+	}
+	soundChunks.emplace(sound, std::move(entry));
+	completion->reclaimer.notifyReclaimableChange();
+	return chunk;
 }
 
 // Allocate an SDL chunk and cache it.
@@ -88,7 +186,7 @@ CSoundHandler::MixChunkPtr CSoundHandler::getSoundChunk(const AudioPath & sound)
 		auto data = CResourceHandler::get()->load(sound.addPrefix("SOUNDS/"))->readAll();
 		SDL_RWops * ops = SDL_RWFromMem(data.first.get(), data.second);
 		Mix_Chunk * chunk = Mix_LoadWAV_RW(ops, 1); // will free ops
-		return MixChunkPtr(chunk);
+		return chunk ? MixChunkPtr(chunk, MixChunkDeleter{}) : MixChunkPtr{};
 	}
 	catch(std::exception & e)
 	{
@@ -101,11 +199,9 @@ CSoundHandler::MixChunkPtr CSoundHandler::getSoundChunk(std::pair<std::unique_pt
 {
 	try
 	{
-		std::vector<ui8> startBytes = std::vector<ui8>(data.first.get(), data.first.get() + std::min(static_cast<si64>(100), data.second));
-
 		SDL_RWops * ops = SDL_RWFromMem(data.first.get(), data.second);
 		Mix_Chunk * chunk = Mix_LoadWAV_RW(ops, 1); // will free ops
-		return MixChunkPtr(chunk);
+		return chunk ? MixChunkPtr(chunk, MixChunkDeleter{}) : MixChunkPtr{};
 	}
 	catch(std::exception & e)
 	{
@@ -141,29 +237,15 @@ uint32_t CSoundHandler::getSoundDurationMilliseconds(const AudioPath & sound)
 	if(!CResourceHandler::get()->existsResource(resourcePath))
 		return 0;
 
-	auto data = CResourceHandler::get()->load(resourcePath)->readAll();
-
-	uint32_t milliseconds = 0;
-
-	Mix_Chunk * chunk = Mix_LoadWAV_RW(SDL_RWFromMem(data.first.get(), data.second), 1);
-
+	std::lock_guard lock(completion->mutexCache);
+	auto chunk = getSoundChunkCached(sound);
 	int freq = 0;
 	Uint16 fmt = 0;
 	int channels = 0;
-	if(!Mix_QuerySpec(&freq, &fmt, &channels))
+	if(!chunk || !Mix_QuerySpec(&freq, &fmt, &channels) || freq <= 0 || channels <= 0)
 		return 0;
-
-	if(chunk != nullptr)
-	{
-		Uint32 sampleSizeBytes = (fmt & 0xFF) / 8;
-		Uint32 samples = (chunk->alen / sampleSizeBytes);
-		Uint32 frames = (samples / channels);
-		milliseconds = ((frames * 1000) / freq);
-
-		Mix_FreeChunk(chunk);
-	}
-
-	return milliseconds;
+	const uint64_t frameBytes = ((fmt & 0xFF) / 8) * channels;
+	return frameBytes ? static_cast<uint32_t>((chunk->alen / frameBytes) * 1000 / freq) : 0;
 }
 
 // Plays a sound, and return its channel so we can fade it out later
@@ -173,34 +255,28 @@ int CSoundHandler::playSound(soundBase::soundID soundID)
 	auto sound = AudioPath::builtin(soundsList[soundID]);
 	logGlobal->trace("Attempt to play sound %d with file name %s with cache", soundID, sound.getOriginalName());
 
-	return playSoundImpl(sound, 0, true);
+	return playSoundImpl(sound, 0);
 }
 
 int CSoundHandler::playSoundLooped(const AudioPath & sound)
 {
-	return playSoundImpl(sound, -1, true);
+	return playSoundImpl(sound, -1);
 }
 
 int CSoundHandler::playSound(const AudioPath & sound)
 {
-	return playSoundImpl(sound, 0, false);
+	return playSoundImpl(sound, 0);
 }
 
-int CSoundHandler::playSoundImpl(const AudioPath & sound, int repeats, bool useCache)
+int CSoundHandler::playSoundImpl(const AudioPath & sound, int repeats)
 {
+	std::lock_guard lock(completion->mutexCache);
 	if(!isInitialized() || sound.empty())
 		return -1;
 
 	int channel;
-	MixChunkPtr chunkPtr;
-	Mix_Chunk * chunk = nullptr;
-	if (!useCache)
-	{
-		chunkPtr = getSoundChunk(sound);
-		chunk = chunkPtr.get();
-	}
-	else
-		chunk = getSoundChunkCached(sound);
+	auto chunkPtr = getSoundChunkCached(sound);
+	auto * chunk = chunkPtr.get();
 
 	if(chunk)
 	{
@@ -211,8 +287,9 @@ int CSoundHandler::playSoundImpl(const AudioPath & sound, int repeats, bool useC
 		}
 		else
 		{
-			storeChunk(channel, std::move(chunkPtr));
-			initCallback(channel);
+			storeChunk(channel, chunkPtr);
+			if(!Mix_Playing(channel))
+				soundFinishedCallback(channel);
 		}
 	}
 	else
@@ -224,11 +301,16 @@ int CSoundHandler::playSoundImpl(const AudioPath & sound, int repeats, bool useC
 void CSoundHandler::storeChunk(int channel, MixChunkPtr chunk)
 {
 	std::scoped_lock lockGuard(mutexCallbacks);
-	uncachedPlayingChunks[channel] = std::move(chunk);
+	playingChunks[channel] = std::move(chunk);
+	callbacks[channel] = {};
 }
 
 int CSoundHandler::playSound(std::pair<std::unique_ptr<ui8[]>, si64> & data)
 {
+	std::lock_guard lock(completion->mutexCache);
+	if(!isInitialized())
+		return -1;
+	collectFinishedChunks();
 	int channel = -1;
 	auto chunk = getSoundChunk(data);
 	if(chunk)
@@ -240,8 +322,9 @@ int CSoundHandler::playSound(std::pair<std::unique_ptr<ui8[]>, si64> & data)
 		}
 		else
 		{
-			storeChunk(channel, std::move(chunk));
-			initCallback(channel);
+			storeChunk(channel, chunk);
+			if(!Mix_Playing(channel))
+				soundFinishedCallback(channel);
 		}
 	}
 	return channel;
@@ -255,18 +338,21 @@ int CSoundHandler::playSoundFromSet(std::vector<soundBase::soundID> & sound_vec)
 
 void CSoundHandler::stopSound(int handler)
 {
+	std::lock_guard lock(completion->mutexCache);
 	if(isInitialized() && handler != -1)
 		Mix_HaltChannel(handler);
 }
 
 void CSoundHandler::pauseSound(int handler)
 {
+	std::lock_guard lock(completion->mutexCache);
 	if(isInitialized() && handler != -1)
 		Mix_Pause(handler);
 }
 
 void CSoundHandler::resumeSound(int handler)
 {
+	std::lock_guard lock(completion->mutexCache);
 	if(isInitialized() && handler != -1)
 		Mix_Resume(handler);
 }
@@ -306,15 +392,15 @@ void CSoundHandler::setChannelVolume(int channel, ui32 percent)
 
 void CSoundHandler::setCallback(int channel, std::function<void()> function)
 {
-	std::scoped_lock lockGuard(mutexCallbacks);
-
-	auto iter = callbacks.find(channel);
-
-	//channel not found. It may have finished so fire callback now
-	if(iter == callbacks.end())
-		function();
-	else
-		iter->second.push_back(function);
+	{
+		std::lock_guard lock(mutexCallbacks);
+		if(auto it = callbacks.find(channel); it != callbacks.end())
+		{
+			it->second.push_back(std::move(function));
+			return;
+		}
+	}
+	function();
 }
 
 void CSoundHandler::resetCallback(int channel)
@@ -326,49 +412,42 @@ void CSoundHandler::resetCallback(int channel)
 
 void CSoundHandler::soundFinishedCallback(int channel)
 {
-	std::scoped_lock lockGuard(mutexCallbacks);
-
-	// SDL_mixer still reads the chunk after this callback returns, so it is freed later on the main thread
-	auto chunk = uncachedPlayingChunks.find(channel);
-	if(chunk != uncachedPlayingChunks.end())
+	std::vector<std::function<void()>> callback;
+	bool completed = false;
 	{
-		std::shared_ptr<Mix_Chunk> finishedChunk = std::move(chunk->second);
-		uncachedPlayingChunks.erase(chunk);
-		ENGINE->dispatchMainThread([finishedChunk](){});
+		std::lock_guard lock(mutexCallbacks);
+		if(auto chunk = playingChunks.find(channel); chunk != playingChunks.end())
+		{
+			std::lock_guard completionLock(completion->mutex);
+			completion->chunks.push_back({std::move(chunk->second)});
+			playingChunks.erase(chunk);
+			completed = true;
+		}
+		if(auto it = callbacks.find(channel); it != callbacks.end())
+		{
+			callback = std::move(it->second);
+			callbacks.erase(it);
+		}
 	}
-
-	if(callbacks.count(channel) == 0)
-		return;
-
-	// store callbacks from container locally - SDL might reuse this channel for another sound
-	// but do actually execution in separate thread, to avoid potential deadlocks in case if callback requires locks of its own
-	auto callback = callbacks.at(channel);
-	callbacks.erase(channel);
-
-	if(!callback.empty())
+	if(completed)
 	{
-		ENGINE->dispatchMainThread(
-			[callback]()
+		completion->reclaimer.notifyReclaimableChange();
+		if(ENGINE)
+			ENGINE->dispatchMainThread([weak = std::weak_ptr<CompletionState>(completion)]
 			{
-				for(const auto & entry : callback)
-					entry();
-			}
-			);
+				if(auto state = weak.lock())
+				{
+					std::lock_guard lock(state->mutexCache);
+					drainFinishedChunks(*state);
+				}
+			});
 	}
-}
-
-void CSoundHandler::initCallback(int channel)
-{
-	std::scoped_lock lockGuard(mutexCallbacks);
-	assert(callbacks.count(channel) == 0);
-	callbacks[channel] = {};
-}
-
-void CSoundHandler::initCallback(int channel, const std::function<void()> & function)
-{
-	std::scoped_lock lockGuard(mutexCallbacks);
-	assert(callbacks.count(channel) == 0);
-	callbacks[channel].push_back(function);
+	if(!callback.empty() && ENGINE)
+		ENGINE->dispatchMainThread([callback = std::move(callback)]
+		{
+			for(const auto & entry : callback)
+				entry();
+		});
 }
 
 int CSoundHandler::ambientGetRange() const

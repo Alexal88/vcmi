@@ -12,10 +12,15 @@
 #include "lib/CSoundBase.h"
 #include "lib/filesystem/ResourcePath.h"
 
+class MemoryBudget;
+
 class ISoundPlayer
 {
 public:
 	virtual ~ISoundPlayer() = default;
+
+	/// Invoke on the audio owner thread, outside game and cache locks.
+	virtual uint64_t reclaimMemory(MemoryBudget & budget) = 0;
 
 	virtual int playSound(soundBase::soundID soundID) = 0;
 	virtual int playSound(const AudioPath & sound) = 0;

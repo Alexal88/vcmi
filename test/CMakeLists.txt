@@ -327,6 +327,7 @@ if(ENABLE_CLIENT)
 		ClientTestMain.cpp
 		CVcmiTestConfig.cpp
 		gui/LocalizedRedrawTest.cpp
+		media/SoundReclamationTest.cpp
 		render/ScreenDamageTest.cpp
 		render/ScaledCanvasBlendTest.cpp
 	)

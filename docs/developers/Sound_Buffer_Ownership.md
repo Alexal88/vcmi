@@ -1,0 +1,13 @@
+# Sound buffers
+
+The SDL2 and SDL3 `CSoundHandler` implementations own decoded sound buffers. Keyed sound playback and duration queries share the existing sound cache; raw video audio remains unkeyed.
+
+- Each cache entry has a weak decoded-buffer lookup and an optional retained reference. Retained PCM payload is limited to 16 MiB and 128 sounds per handler. These are cache policy limits, not process headroom or allocation guarantees. Larger buffers remain reusable through active channel references without being retained after playback.
+- Every playing channel holds an independent buffer reference. Paused and looping channels retain that reference. A synchronous decoder keeps its result private until decoding finishes. Cache access, decoding and channel publication are serialized separately from completion callbacks.
+- Finished callbacks move channel references into a completion queue. A main-thread task holds only a weak reference to the completion state; it captures neither the handler nor a native buffer. The task releases completed references outside the completion mutex. SDL3 also detaches the matching stopped track input, which otherwise retains its own native audio reference.
+- Sound-cache use and pressure reclamation also drain completed references. Expired weak entries are removed during these owner operations, so unique completed paths do not accumulate metadata. Idle retention has no per-frame clear operation.
+- `ISoundPlayer::reclaimMemory(MemoryBudget&)` runs on the handler's construction thread, outside game and cache locks. Its per-owner `MemoryReclaimer` releases only buffers with no channel, decoder or deferred-completion pin. Publication, completion and deferred-pin release advance its change generation. A system warning with an unknown target releases all eligible idle buffers.
+- Returned byte counts describe released decoded PCM payload, excluding native object overhead. SDL2 reports chunk length; SDL3 uses the fully decoded frame count and format. These counts do not measure a process-footprint change and do not credit future admission with synthetic headroom.
+- Decode failures are not cached. A failed channel start leaves no playback pin. Shutdown disables native completion callbacks, stops channels and destroys SDL3 tracks before clearing buffers and invalidating queued weak tasks.
+
+Tests use the actual sound owner and native dummy audio with deterministic in-memory WAV resources. Explicit completion notifications stand in for the global engine callback route in standalone fixtures. Resource read counts establish decoded-buffer reuse; they are not latency or allocation-speed measurements.
