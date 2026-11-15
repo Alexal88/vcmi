@@ -34,6 +34,58 @@ static ModCompatibilityInfo getActiveMods()
 	return result;
 }
 
+SaveMetadata::ModVerificationContext::ModVerificationContext()
+{
+	const auto & modHandler = *LIBRARY->modh;
+	const auto installed = modHandler.getAllMods();
+	const auto & active = modHandler.getActiveMods();
+	ModCompatibilityInfo activeModInfo;
+
+	for(const auto & modID : installed)
+	{
+		installedMods.insert(modID);
+		const auto & mod = modHandler.getModInfo(modID);
+		modNames.emplace(modID, mod.getName());
+		if(mod.affectsGameplay())
+		{
+			gameplayMods.insert(modID);
+			if(const auto parent = mod.getTopParentID(); !parent.empty())
+				gameplayMods.insert(parent);
+		}
+	}
+
+	for(const auto & modID : active)
+	{
+		activeMods.insert(modID);
+		activeModInfo[modID] = modHandler.getModInfo(modID).getVerificationInfo();
+	}
+
+	localMods = ScenarioMetadata::modsToJson(activeModInfo);
+}
+
+void SaveMetadata::ModVerificationContext::verify(const JsonNode & metadata) const
+{
+	const auto & savedMods = metadata["mods"].Struct();
+	ModIncompatibility::ModList missingMods;
+	ModIncompatibility::ModList excessiveMods;
+
+	// only root mods are compared, since list of submods often changes between versions of a mod
+	for(const auto & [modID, savedMod] : savedMods)
+	{
+		if(!installedMods.contains(modID))
+			missingMods.push_back(savedMod["name"].String());
+		else if(!activeMods.contains(modID) && gameplayMods.contains(modID))
+			missingMods.push_back(modNames.at(modID));
+	}
+
+	for(const auto & [modID, localMod] : localMods.Struct())
+		if(!savedMods.contains(modID))
+			excessiveMods.push_back(modNames.at(modID));
+
+	if(!missingMods.empty() || !excessiveMods.empty())
+		throw ModIncompatibility(missingMods, excessiveMods);
+}
+
 static JsonNode gameToJson(const StartInfo & startInfo)
 {
 	int humanPlayers = 0;
@@ -97,39 +149,12 @@ JsonNode SaveMetadata::parse(const std::vector<std::byte> & data, const std::str
 	return result;
 }
 
+void SaveMetadata::verifyMods(const JsonNode & metadata, const ModVerificationContext & context)
+{
+	context.verify(metadata);
+}
+
 void SaveMetadata::verifyMods(const JsonNode & metadata)
 {
-	const JsonNode localMods = ScenarioMetadata::modsToJson(getActiveMods());
-	const auto & savedMods = metadata["mods"].Struct();
-	const auto installedMods = LIBRARY->modh->getAllMods();
-	const auto & activeMods = LIBRARY->modh->getActiveMods();
-
-	// local version of a mod may no longer affect gameplay, in which case it does not need to be enabled
-	const auto affectsGameplay = [&installedMods](const TModID & rootID)
-	{
-		return std::ranges::any_of(installedMods, [&rootID](const TModID & modID)
-		{
-			const auto & mod = LIBRARY->modh->getModInfo(modID);
-			return (modID == rootID || mod.getTopParentID() == rootID) && mod.affectsGameplay();
-		});
-	};
-
-	ModIncompatibility::ModList missingMods;
-	ModIncompatibility::ModList excessiveMods;
-
-	// only root mods are compared, since list of submods often changes between versions of a mod
-	for(const auto & [modID, savedMod] : savedMods)
-	{
-		if(!vstd::contains(installedMods, modID))
-			missingMods.push_back(savedMod["name"].String());
-		else if(!vstd::contains(activeMods, modID) && affectsGameplay(modID))
-			missingMods.push_back(LIBRARY->modh->getModInfo(modID).getName());
-	}
-
-	for(const auto & [modID, localMod] : localMods.Struct())
-		if(!savedMods.contains(modID))
-			excessiveMods.push_back(LIBRARY->modh->getModInfo(modID).getName());
-
-	if(!missingMods.empty() || !excessiveMods.empty())
-		throw ModIncompatibility(missingMods, excessiveMods);
+	verifyMods(metadata, ModVerificationContext());
 }

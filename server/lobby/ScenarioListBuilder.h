@@ -9,6 +9,7 @@
  */
 #pragma once
 
+#include "../../lib/gameState/SaveMetadata.h"
 #include "../../lib/filesystem/ResourcePath.h"
 #include "../../lib/mapping/ScenarioList.h"
 
@@ -20,6 +21,8 @@ class ScenarioListBuilder
 	ScenarioListEntry::EType type;
 	ELoadMode loadMode;
 	std::vector<ResourcePath> files;
+	/// Local mod state captured once for this request and shared by save checks
+	std::optional<SaveMetadata::ModVerificationContext> modVerificationContext;
 	/// Modification time of each file, read once during the scan
 	std::unordered_map<ResourcePath, std::time_t> lastWriteTimes;
 

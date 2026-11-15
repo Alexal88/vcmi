@@ -37,6 +37,9 @@ ScenarioListBuilder::ScenarioListBuilder(ScenarioListEntry::EType type, ELoadMod
 	: type(type)
 	, loadMode(loadMode)
 {
+	if(type == ScenarioListEntry::EType::SAVE)
+		modVerificationContext.emplace();
+
 	const std::string directory = type == ScenarioListEntry::EType::SAVE ? "SAVES/" : "MAPS/";
 	const EResType resourceType = getResourceType(type);
 
@@ -267,7 +270,7 @@ std::vector<ScenarioListEntry> ScenarioListBuilder::parseSaves(const std::vector
 			try
 			{
 				auto entry = ScenarioListEntry::fromSave(file, validator);
-				SaveMetadata::verifyMods(entry.metadata);
+				SaveMetadata::verifyMods(entry.metadata, *modVerificationContext);
 
 				if(isSaveCompatible(entry, loadMode))
 					entries[i] = std::move(entry);
@@ -321,7 +324,7 @@ std::optional<bool> ScenarioListBuilder::isFolderCompatible(std::vector<Resource
 		try
 		{
 			const auto entry = ScenarioListEntry::fromSave(file, validator);
-			SaveMetadata::verifyMods(entry.metadata);
+			SaveMetadata::verifyMods(entry.metadata, *modVerificationContext);
 			return isSaveCompatible(entry, loadMode);
 		}
 		catch(const std::exception & e) // NOSONAR: malformed saves can throw several exception types

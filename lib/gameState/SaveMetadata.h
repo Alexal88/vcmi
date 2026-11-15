@@ -9,11 +9,11 @@
  */
 #pragma once
 
+#include "../json/JsonNode.h"
 #include "../modding/ModVerificationInfo.h"
 
 class CGameState;
 class CMapHeader;
-class JsonNode;
 struct JsonValidator;
 struct StartInfo;
 
@@ -30,6 +30,25 @@ DLL_LINKAGE JsonNode createLegacy(const CMapHeader & mapHeader, const StartInfo 
 
 /// Parses metadata of a saved game; throws std::runtime_error if data does not match the schema or lacks fields required for saved games
 DLL_LINKAGE JsonNode parse(const std::vector<std::byte> & data, const std::string & fileName, JsonValidator & validator);
+
+/// Immutable local mod state captured for one scenario-list request
+class DLL_LINKAGE ModVerificationContext
+{
+	JsonNode localMods;
+	std::set<std::string> installedMods;
+	std::set<std::string> activeMods;
+	std::set<std::string> gameplayMods;
+	std::map<std::string, std::string> modNames;
+
+public:
+	ModVerificationContext();
+
+	/// Throws ModIncompatibility if mods listed in metadata do not match this snapshot
+	void verify(const JsonNode & metadata) const;
+};
+
+/// Throws ModIncompatibility if mods listed in metadata do not match active mods
+DLL_LINKAGE void verifyMods(const JsonNode & metadata, const ModVerificationContext & context);
 
 /// Throws ModIncompatibility if mods listed in metadata do not match active mods
 DLL_LINKAGE void verifyMods(const JsonNode & metadata);

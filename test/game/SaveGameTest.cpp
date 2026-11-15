@@ -16,6 +16,7 @@
 #include "../../lib/json/JsonNode.h"
 #include "../../lib/json/JsonValidator.h"
 #include "../../lib/mapping/CMapHeader.h"
+#include "../../lib/modding/ModIncompatibility.h"
 #include "../../lib/rmg/CMapGenOptions.h"
 #include "../../lib/serializer/CLoadFile.h"
 #include "../../lib/serializer/CMemorySerializer.h"
@@ -101,6 +102,41 @@ TEST_F(SaveGameTest, invalidMetadataIsRejected)
 	metadata = SaveMetadata::create(*gameState);
 	metadata.Struct().erase("game");
 	EXPECT_THROW(SaveMetadata::parse(metadata.toBytes(), "test", validator), std::runtime_error);
+}
+
+TEST_F(SaveGameTest, modVerificationContextPreservesCompatibilityDiagnostics)
+{
+	startTestGame();
+	const SaveMetadata::ModVerificationContext context;
+	const JsonNode validMetadata = SaveMetadata::create(*gameState);
+
+	EXPECT_NO_THROW(SaveMetadata::verifyMods(validMetadata, context));
+
+	JsonNode missingModMetadata = validMetadata;
+	missingModMetadata["mods"]["missing-mod"]["name"].String() = "Missing mod";
+	try
+	{
+		SaveMetadata::verifyMods(missingModMetadata, context);
+		FAIL() << "Expected missing mod diagnostics";
+	}
+	catch(const ModIncompatibility & e)
+	{
+		EXPECT_EQ(e.whatMissing(), "Missing mod\n");
+		EXPECT_TRUE(e.whatExcessive().empty());
+	}
+
+	JsonNode excessiveModMetadata = validMetadata;
+	excessiveModMetadata["mods"].Struct().erase("vcmi-test");
+	try
+	{
+		SaveMetadata::verifyMods(excessiveModMetadata, context);
+		FAIL() << "Expected excessive mod diagnostics";
+	}
+	catch(const ModIncompatibility & e)
+	{
+		EXPECT_TRUE(e.whatMissing().empty());
+		EXPECT_EQ(e.whatExcessive(), "VCMI test fixtures\n");
+	}
 }
 
 TEST_F(SaveGameTest, legacyMetadataIsValid)
