@@ -118,6 +118,12 @@ close during bootstrap and explicit game launch. Check the first visible window
 and the absence of a second settings/filesystem initializer. A host Qt syntax
 check is useful but cannot replace this run.
 
+Use a deployment target supported by the selected Xcode version. If its project
+build rejects an older target, record that toolchain limitation separately from
+source availability checks. A successful build with a higher deployment target
+does not validate the older OS; keep its compatible-toolchain and device checks
+explicit.
+
 For a representative large save, measure launch, hero movement, a battle, one AI
 turn, saving and loading that save. Verify scene labels, shadows, alpha ordering,
 movement bars and full-quality restoration after motion or pressure. Test Auto,
