@@ -212,7 +212,8 @@ namespace SessionLogArchive
 		{
 			std::vector<ArchiveFile> result;
 			Descriptor duplicate(::fcntl(directory, F_DUPFD_CLOEXEC, 0));
-			std::unique_ptr<DIR, decltype(&::closedir)> entries(duplicate ? ::fdopendir(duplicate.get()) : nullptr, ::closedir);
+			const auto closeDirectory = [](DIR * stream) { ::closedir(stream); };
+			std::unique_ptr<DIR, decltype(closeDirectory)> entries(duplicate ? ::fdopendir(duplicate.get()) : nullptr, closeDirectory);
 			if(!entries)
 			{
 				failed = true;
