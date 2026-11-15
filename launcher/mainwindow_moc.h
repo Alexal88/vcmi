@@ -26,6 +26,9 @@ class CModList;
 class CModListView;
 class CSettingsView;
 class UpdateChecker;
+#ifdef VCMI_IOS
+namespace launcher { class PreparedStartup; }
+#endif
 
 enum class ETranslationStatus : int8_t
 {
@@ -52,6 +55,7 @@ class MainWindow : public QMainWindow
 	bool gamepadStartAllowed = false;
 
 	void load();
+	explicit MainWindow(QWidget * parent, bool startupPrepared);
 	void setGamepadStartAllowed(bool allowed);
 	void startGameFromGamepad();
 	void centerWindowOnScreen(QScreen * screen);
@@ -73,6 +77,9 @@ class MainWindow : public QMainWindow
 
 public:
 	explicit MainWindow(QWidget * parent = nullptr);
+#ifdef VCMI_IOS
+	MainWindow(const launcher::PreparedStartup &, QWidget * parent = nullptr);
+#endif
 	~MainWindow() override;
 
 	CModListView * getModView();

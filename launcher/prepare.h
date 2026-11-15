@@ -11,5 +11,17 @@
 
 namespace launcher
 {
+#ifdef VCMI_IOS
+class PreparedStartup
+{
+	PreparedStartup() = default;
+	friend PreparedStartup prepareStartup();
+};
+
+/// Runs non-UI launcher initialization. On iOS this must have a single owner
+/// and complete before any MainWindow is constructed.
+PreparedStartup prepareStartup();
+#endif
+
 void prepare();
 }

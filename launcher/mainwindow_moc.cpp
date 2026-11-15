@@ -31,6 +31,7 @@
 
 void MainWindow::load()
 {
+	// iOS performs this non-UI bootstrap before constructing the window.
 	// Set current working dir to executable folder.
 	// This is important on Mac for relative paths to work inside DMG.
 	QDir::setCurrent(QApplication::applicationDirPath());
@@ -80,9 +81,22 @@ void MainWindow::computeSidePanelSizes()
 }
 
 MainWindow::MainWindow(QWidget * parent)
+	: MainWindow(parent, false)
+{
+}
+
+#ifdef VCMI_IOS
+MainWindow::MainWindow(const launcher::PreparedStartup &, QWidget * parent)
+	: MainWindow(parent, true)
+{
+}
+#endif
+
+MainWindow::MainWindow(QWidget * parent, bool startupPrepared)
 	: QMainWindow(parent), ui(new Ui::MainWindow)
 {
-	load(); // load FS before UI
+	if(!startupPrepared)
+		load(); // load FS before UI
 
 	// tabs access the checker while they are created
 	updateChecker = new UpdateChecker(this);

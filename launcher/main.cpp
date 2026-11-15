@@ -18,6 +18,11 @@
 
 // Conan workaround https://github.com/conan-io/conan-center-index/issues/13332
 #ifdef VCMI_IOS
+# include <QThread>
+# include <QMessageBox>
+# include <memory>
+# include <optional>
+# include <exception>
 # if __has_include("QIOSIntegrationPlugin.h")
 #  include "QIOSIntegrationPlugin.h"
 # endif
@@ -26,6 +31,33 @@
 # endif
 int argcForClient;
 char ** argvForClient;
+
+namespace
+{
+class LauncherBootstrapThread final : public QThread
+{
+public:
+	std::optional<launcher::PreparedStartup> prepared;
+	QString error;
+
+protected:
+	void run() override
+	{
+		try
+		{
+			prepared.emplace(launcher::prepareStartup());
+		}
+		catch(const std::exception & e)
+		{
+			error = QString::fromUtf8(e.what());
+		}
+		catch(...)
+		{
+			error = QObject::tr("Unknown error during launcher startup");
+		}
+	}
+};
+}
 #elif defined(VCMI_ANDROID)
 # include <QAndroidJniEnvironment>
 # include <QAndroidJniObject>
@@ -50,6 +82,7 @@ int MAIN_EXPORT main(int argc, char * argv[])
 {
 	int result;
 #ifdef VCMI_IOS
+	bool launcherReady = false;
 	{
 #endif
 #if QT_VERSION < QT_VERSION_CHECK(6, 0, 0)
@@ -87,6 +120,65 @@ int MAIN_EXPORT main(int argc, char * argv[])
 	}
 #endif
 
+#ifdef VCMI_IOS
+	QWidget loadingWindow;
+	loadingWindow.setWindowTitle(QObject::tr("Starting VCMI"));
+	auto * loadingLayout = new QVBoxLayout(&loadingWindow);
+	auto * loadingLabel = new QLabel(QObject::tr("Loading…"), &loadingWindow);
+	loadingLabel->setAlignment(Qt::AlignCenter);
+	loadingLayout->addWidget(loadingLabel);
+	loadingWindow.resize(320, 120);
+	loadingWindow.show();
+
+	LauncherBootstrapThread bootstrap;
+	std::unique_ptr<MainWindow> mainWindow;
+	bool startupCancelled = false;
+	QObject::connect(&app, &QGuiApplication::lastWindowClosed, &app, [&startupCancelled]()
+	{
+		startupCancelled = true;
+	});
+	QObject::connect(&app, &QCoreApplication::aboutToQuit, &bootstrap, [&bootstrap, &startupCancelled]()
+	{
+		startupCancelled = true;
+		if(bootstrap.isRunning())
+			bootstrap.wait();
+	});
+	QObject::connect(&bootstrap, &QThread::finished, &app, [&]()
+	{
+		if(startupCancelled || app.closingDown())
+			return;
+		if(!bootstrap.prepared)
+		{
+			loadingWindow.hide();
+			QMessageBox::critical(nullptr, QObject::tr("Error starting executable"), bootstrap.error);
+			app.quit();
+			return;
+		}
+		try
+		{
+			mainWindow = std::make_unique<MainWindow>(*bootstrap.prepared);
+		}
+		catch(const std::exception & e)
+		{
+			loadingWindow.hide();
+			QMessageBox::critical(nullptr, QObject::tr("Error starting executable"), QString::fromUtf8(e.what()));
+			app.quit();
+			return;
+		}
+		catch(...)
+		{
+			loadingWindow.hide();
+			QMessageBox::critical(nullptr, QObject::tr("Error starting executable"), QObject::tr("Unknown error while creating the launcher window"));
+			app.quit();
+			return;
+		}
+		launcherReady = true;
+		loadingWindow.hide();
+		mainWindow->show();
+	});
+	bootstrap.start();
+	result = app.exec();
+#else
 	MainWindow mainWindow;
 	mainWindow.show();
 
@@ -102,9 +194,10 @@ int MAIN_EXPORT main(int argc, char * argv[])
 #endif
 
 	result = app.exec();
+#endif
 #ifdef VCMI_IOS
 	}
-	if (result == 0)
+	if (result == 0 && launcherReady && argcForClient > 0 && argvForClient != nullptr)
 		launchGame(argcForClient, argvForClient);
 #endif
 	return result;
