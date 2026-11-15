@@ -30,6 +30,9 @@ public:
 	// resolve object identifiers without owning the gameState itself.
 	void setGameInfoCallback(IGameInfoCallback * cb) { infoCallback = cb; }
 
+	/// Completes the modeled visit after its dialogs and experience callbacks finish.
+	void completeVisit();
+
 	// ---- captured dialog queue (consumed by QuestTest::answerDialog etc.) --
 	// showBlockingDialog / showInfoDialog get pushed here instead of being
 	// dispatched to a UI. Tests inspect text / components and answer through
@@ -117,4 +120,5 @@ public:
 private:
 	UpperCallback *      upperCallback = nullptr;
 	IGameInfoCallback *  infoCallback  = nullptr;
+	std::vector<ObjectInstanceID> removalsAfterVisit;
 };

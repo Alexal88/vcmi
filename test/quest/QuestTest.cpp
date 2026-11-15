@@ -57,6 +57,12 @@ void QuestTest::finishExperienceGrants(CGHeroInstance * hero)
 {
 	while(std::exchange(gameEvents().experienceGranted, false))
 		visitedObject->experienceApplied(gameEvents(), hero, std::exchange(gameEvents().visitState, {}));
+
+	if(gameEvents().blockingDialogs.empty())
+	{
+		gameEvents().completeVisit();
+		visitedObject = nullptr;
+	}
 }
 
 void QuestTest::advanceDays(int days)

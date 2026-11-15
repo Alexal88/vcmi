@@ -24,6 +24,43 @@ using namespace QuestScenarios;
 
 class QuestGuardTest : public QuestTest {};
 
+TEST_F(QuestGuardTest, RemovalWaitsForVisitCompletion)
+{
+	auto scenario = questGuard();
+	ASSERT_NO_FATAL_FAILURE(startWithMap(std::move(scenario.builder)));
+	const auto * guard = findObjectAt(scenario.questPos);
+	ASSERT_NE(guard, nullptr);
+	const auto id = guard->id;
+
+	gameEvents().removeAfterVisit(id);
+	gameEvents().removeAfterVisit(id); // The server's removal flag is idempotent.
+	EXPECT_EQ(findObjectAt(scenario.questPos), guard)
+		<< "removeAfterVisit must keep the object alive for reward continuations";
+	gameEvents().completeVisit();
+	EXPECT_EQ(findObjectAt(scenario.questPos), nullptr);
+	gameEvents().completeVisit();
+}
+
+TEST_F(QuestGuardTest, PendingDialogKeepsScheduledRemovalDeferred)
+{
+	auto scenario = questGuard();
+	ASSERT_NO_FATAL_FAILURE(startWithMap(std::move(scenario.builder)));
+	const auto * guard = findObjectAt(scenario.questPos);
+	ASSERT_NE(guard, nullptr);
+	gameEvents().blockingDialogs.emplace_back();
+	gameEvents().removeAfterVisit(guard->id);
+	gameEvents().completeVisit();
+	EXPECT_EQ(findObjectAt(scenario.questPos), guard);
+
+	gameEvents().blockingDialogs.clear();
+	gameEvents().experienceGranted = true;
+	gameEvents().completeVisit();
+	EXPECT_EQ(findObjectAt(scenario.questPos), guard);
+	gameEvents().experienceGranted = false;
+	gameEvents().completeVisit();
+	EXPECT_EQ(findObjectAt(scenario.questPos), nullptr);
+}
+
 TEST_F(QuestGuardTest, PassableForColor_alwaysFalse)
 {
 	// A fresh quest guard blocks every colour — no hero can walk through it
