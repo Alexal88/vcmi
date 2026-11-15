@@ -44,10 +44,13 @@ class AIPathfinder
 private:
 	std::shared_ptr<AINodeStorage> storage;
 	Nullkiller * aiNk;
+	MemoryBudget & memoryBudget;
 	std::map<ObjectInstanceID, std::unique_ptr<GraphPaths>> heroGraphs;
 
 public:
-	explicit AIPathfinder(Nullkiller * aiNk);
+	explicit AIPathfinder(Nullkiller * aiNk, MemoryBudget & budget = MemoryBudget::instance());
+	/// Caller invalidates prior paths and joins workers before releasing their storage.
+	void releaseWorkspace();
 	void calculatePathInfo(std::vector<AIPath> & paths, const int3 & tile, bool includeGraph = false) const;
 	void calculatePathSummaries(std::vector<AIPathSummary> & summaries, const int3 & tile) const;
 	bool calculatePathInfo(AIPath & path, const AIPathSummary & summary) const;

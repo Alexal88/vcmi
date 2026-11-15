@@ -131,6 +131,19 @@ TEST_F(Nullkiller2_Behaviors_WaterExploration, ownShipyardRouteBuildsBoatToReach
 	EXPECT_TRUE(sailsFromShipyard);
 }
 
+TEST_F(Nullkiller2_Behaviors_WaterExploration, workspaceReleasePreservesWaterRoutesAndBoatActions)
+{
+	start(PLAYER);
+	preparePlanning();
+	const auto destination = shipyard->bestLocation();
+	const auto expected = ai().pathfinder->getPathInfo(destination);
+	ASSERT_FALSE(expected.empty());
+	ai().decomposer->reset();
+	ai().pathfinder->releaseWorkspace();
+	NullkillerTest::preparePlanning(*gateway);
+	expectSamePaths(expected, ai().pathfinder->getPathInfo(destination));
+}
+
 TEST_F(Nullkiller2_Behaviors_WaterExploration, uncapturedShipyardIsVisitedFirst)
 {
 	start(PlayerColor::NEUTRAL);

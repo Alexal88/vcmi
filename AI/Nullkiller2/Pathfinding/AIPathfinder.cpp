@@ -18,7 +18,14 @@
 namespace NK2AI
 {
 
-AIPathfinder::AIPathfinder(Nullkiller * aiNk) : aiNk(aiNk) {}
+AIPathfinder::AIPathfinder(Nullkiller * aiNk, MemoryBudget & budget) : aiNk(aiNk), memoryBudget(budget) {}
+
+void AIPathfinder::releaseWorkspace()
+{
+	heroGraphs.clear();
+	if(storage)
+		storage->releaseWorkspace();
+}
 
 bool AIPathfinder::isTileAccessible(const HeroPtr & hero, const int3 & tile) const
 {
@@ -85,7 +92,7 @@ void AIPathfinder::updatePaths(const HeroMap<HeroRole> & heroes, PathfinderSetti
 {
 	if(!storage)
 	{
-		storage.reset(new AINodeStorage(aiNk, aiNk->cc->getMapSize()));
+		storage.reset(new AINodeStorage(aiNk, aiNk->cc->getMapSize(), memoryBudget));
 	}
 
 	auto start = std::chrono::high_resolution_clock::now();

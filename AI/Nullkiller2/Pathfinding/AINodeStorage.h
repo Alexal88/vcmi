@@ -12,11 +12,13 @@
 
 #include "../../../lib/pathfinder/CGPathNode.h"
 #include "../../../lib/pathfinder/INodeStorage.h"
+#include "../../../lib/memory/MemoryBudget.h"
 #include "Actions/SpecialAction.h"
 #include "Actors.h"
 #include "../Helpers/HeroMap.h"
 
 #include <tbb/concurrent_vector.h>
+#include "PathfindingAllocator.h"
 
 #define NK2AI_PATHFINDER_TRACE_LEVEL 0
 constexpr int NK2AI_GRAPH_TRACE_LEVEL = 0; // To actually enable graph visualization, enter `/vslog graph` in game chat
@@ -160,6 +162,7 @@ enum EHeroChainPass
 	FINAL // same as SINGLE but for heroes from CHAIN pass
 };
 
+
 class AIPathNodePool
 {
 	using NodeList = std::vector<AIPathNode *>;
@@ -173,16 +176,22 @@ class AIPathNodePool
 	int3 sizes;
 	size_t capacity;
 	uint32_t generation = 0;
+	MemoryBudget & memoryBudget;
 	std::vector<TileNodes> tiles;
-	tbb::concurrent_vector<AIPathNode> nodes;
+	tbb::concurrent_vector<AIPathNode, PathfindingAllocator<AIPathNode>> nodes;
+	std::mutex allocationMutex;
+	std::atomic_bool allocationFailed = false;
+	std::atomic_size_t initialCapacityHint = 1;
+	uint64_t observedWarningEpoch = 0;
 
 	size_t tileIndex(const int3 & tile) const;
 	TileNodes & getCurrentTile(const int3 & tile);
 
 public:
-	AIPathNodePool(int3 sizes, size_t capacity);
+	AIPathNodePool(int3 sizes, size_t capacity, MemoryBudget & budget = MemoryBudget::instance());
 
-	bool beginGeneration();
+	bool beginGeneration(bool releaseRetained = false);
+	uint64_t retainedBytes() const;
 	AIPathNode * allocate(const int3 & tile);
 	const NodeList & get(const int3 & tile) const;
 	uint64_t nextStorageOrder(const int3 & tile, size_t offset = 0) const;
@@ -219,7 +228,7 @@ private:
 
 public:
 	/// more than 1 chain layer for each hero allows us to have more than 1 path to each tile so we can chose more optimal one.
-	AINodeStorage(Nullkiller * aiNk, const int3 & sizes);
+	AINodeStorage(Nullkiller * aiNk, const int3 & sizes, MemoryBudget & budget = MemoryBudget::instance());
 	~AINodeStorage() override;
 
 	void initialize(const PathfinderOptions & options, const IGameInfoCallback & gameInfo) override;
@@ -323,6 +332,8 @@ public:
 		const std::set<const CGObjectInstance *> & visitableObjs);
 	const std::set<const CGHeroInstance *> getAllHeroes() const;
 	void clear();
+	/// Previous paths must be invalid and every pathfinding worker joined.
+	void releaseWorkspace();
 	bool calculateHeroChain();
 	bool calculateHeroChainFinal();
 

@@ -9,6 +9,7 @@
 */
 #include "StdInc.h"
 #include "AINodeStorage.h"
+#include <bit>
 
 #include "../../../lib/battle/CombatValue.h"
 #include "../../../lib/CCreatureHandler.h"
@@ -41,11 +42,17 @@ const uint64_t CHAIN_MAX_DEPTH = 4;
 
 const bool DO_NOT_SAVE_TO_COMMITTED_TILES = false;
 
-AIPathNodePool::AIPathNodePool(const int3 sizes, const size_t capacity)
+AIPathNodePool::AIPathNodePool(const int3 sizes, const size_t capacity, MemoryBudget & budget)
 	: sizes(sizes)
 	, capacity(capacity)
-	, tiles(static_cast<size_t>(sizes.x) * sizes.y * sizes.z)
+	, memoryBudget(budget)
+	, nodes(PathfindingAllocator<AIPathNode>(budget))
 {
+	const size_t count = static_cast<size_t>(sizes.x) * sizes.y * sizes.z;
+	auto reservation = budget.tryReserve(count * sizeof(TileNodes));
+	if(reservation.admission() == MemoryAdmission::Denied)
+		throw std::bad_alloc();
+	tiles.resize(count);
 }
 
 size_t AIPathNodePool::tileIndex(const int3 & tile) const
@@ -64,9 +71,33 @@ AIPathNodePool::TileNodes & AIPathNodePool::getCurrentTile(const int3 & tile)
 	return result;
 }
 
-bool AIPathNodePool::beginGeneration()
+uint64_t AIPathNodePool::retainedBytes() const
 {
+	uint64_t result = nodes.capacity() * sizeof(AIPathNode);
+	for(const auto & tile : tiles)
+		result += tile.nodes.capacity() * sizeof(AIPathNode *);
+	return result;
+}
+
+bool AIPathNodePool::beginGeneration(bool releaseRetained)
+{
+	releaseRetained = releaseRetained || allocationFailed.load();
+	if(!releaseRetained)
+	{
+		const auto observation = memoryBudget.observe();
+		releaseRetained = observation.warningEpoch != observedWarningEpoch;
+		observedWarningEpoch = observation.warningEpoch;
+	}
 	nodes.clear();
+	if(releaseRetained)
+	{
+		decltype(nodes) empty(nodes.get_allocator());
+		nodes.swap(empty);
+		for(auto & tile : tiles)
+			NodeList{}.swap(tile.nodes);
+	}
+	allocationFailed.store(false);
+	initialCapacityHint.store(1, std::memory_order_relaxed);
 
 	++generation;
 	if(generation != 0)
@@ -79,18 +110,55 @@ bool AIPathNodePool::beginGeneration()
 }
 
 AIPathNode * AIPathNodePool::allocate(const int3 & tile)
+try
 {
+	if(allocationFailed.load())
+		throw std::bad_alloc();
 	auto & tileNodes = getCurrentTile(tile).nodes;
 	if(tileNodes.size() >= capacity)
 		return nullptr;
+	if(tileNodes.size() == tileNodes.capacity())
+	{
+		const size_t minimum = tileNodes.size() + 1;
+		size_t hint = initialCapacityHint.load(std::memory_order_relaxed);
+		size_t newCapacity = std::min(capacity, std::max({size_t(1), hint, tileNodes.capacity() * 2}));
+		auto reservation = memoryBudget.tryReserve(newCapacity * sizeof(AIPathNode *));
+		if(reservation.admission() == MemoryAdmission::Denied && newCapacity > minimum)
+		{
+			newCapacity = minimum;
+			reservation = memoryBudget.tryReserve(newCapacity * sizeof(AIPathNode *));
+		}
+		if(reservation.admission() == MemoryAdmission::Denied)
+			throw std::bad_alloc();
+		tileNodes.reserve(newCapacity);
+		if(minimum > 1)
+		{
+			const size_t observed = std::bit_ceil(std::min(size_t(4), minimum));
+			while(observed > hint && !initialCapacityHint.compare_exchange_weak(hint, observed, std::memory_order_relaxed))
+			{
+			}
+		}
+	}
 
-	auto allocated = nodes.grow_by(1);
-	auto * node = std::addressof(*allocated);
+	AIPathNode * node;
+	{
+		std::lock_guard lock(allocationMutex);
+		if(allocationFailed.load())
+			throw std::bad_alloc();
+		// grow_by changes size before allocating; reserve keeps denied growth out of the destructor range.
+		nodes.reserve(nodes.size() + 1);
+		node = std::addressof(*nodes.grow_by(1));
+	}
 	node->coord = tile;
 	node->storageOrder = tileIndex(tile) * capacity + tileNodes.size();
 	tileNodes.push_back(node);
 
 	return node;
+}
+catch(const std::bad_alloc &)
+{
+	allocationFailed.store(true);
+	throw;
 }
 
 const AIPathNodePool::NodeList & AIPathNodePool::get(const int3 & tile) const
@@ -136,11 +204,15 @@ int AINodeStorage::getBucketSize() const
 	return aiNk->settings->getPathfinderBucketSize();
 }
 
-AINodeStorage::AINodeStorage(Nullkiller * aiNk, const int3 & sizes)
+AINodeStorage::AINodeStorage(Nullkiller * aiNk, const int3 & sizes, MemoryBudget & budget)
 	: sizes(sizes)
 	, aiNk(aiNk)
-	, nodes(sizes, aiNk->settings->getPathfinderBucketSize() * aiNk->settings->getPathfinderBucketsCount())
+	, nodes(sizes, aiNk->settings->getPathfinderBucketSize() * aiNk->settings->getPathfinderBucketsCount(), budget)
 {
+	const uint64_t bytes = static_cast<uint64_t>(sizes.x) * sizes.y * sizes.z * EPathfindingLayer::NUM_LAYERS * sizeof(AccessibilityInfo);
+	auto reservation = budget.tryReserve(bytes + sizeof(*accessibility));
+	if(reservation.admission() == MemoryAdmission::Denied)
+		throw std::bad_alloc();
 	accessibility = std::make_unique<boost::multi_array<AccessibilityInfo, 4>>(
 		boost::extents[sizes.z][sizes.x][sizes.y][EPathfindingLayer::NUM_LAYERS]);
 }
@@ -223,6 +295,16 @@ void AINodeStorage::clear()
 	heroChainMaxTurns = 1;
 	turnDistanceLimit[HeroRole::MAIN] = PathfinderSettings::MaxTurnDistanceLimit;;
 	turnDistanceLimit[HeroRole::SCOUT] = PathfinderSettings::MaxTurnDistanceLimit;;
+}
+
+void AINodeStorage::releaseWorkspace()
+{
+	clear();
+	heroChain.clear();
+	committedTilesInitial.clear();
+	if(nodes.beginGeneration(true))
+		for(auto * info = accessibility->data(); info != accessibility->data() + accessibility->num_elements(); ++info)
+			info->generation = 0;
 }
 
 std::optional<AIPathNode *> AINodeStorage::getOrCreateNode(

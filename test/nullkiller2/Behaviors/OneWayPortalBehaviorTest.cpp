@@ -305,7 +305,7 @@ public:
 		for(auto * hero : heroesByStrength())
 			hero->setMovementPoints(0);
 
-		gateway->makeTurn();
+		runGatewayTurn(*gateway);
 	}
 
 	void returnHeroToTown(CGHeroInstance & hero)
@@ -361,6 +361,24 @@ TEST_F(Nullkiller2_Behaviors_OneWayPortal, entranceIsReachableButCannotBeUsedAsC
 		false);
 	EXPECT_TRUE(pathsPastEntrance.empty())
 		<< "ordinary plans must not treat a one-way entrance as a walkable corridor";
+}
+
+TEST_F(Nullkiller2_Behaviors_OneWayPortal, workspaceReleasePreservesPortalRoutesAndRejectsOldSummaries)
+{
+	start(makeOneWayPortalBarrierMap());
+	auto & pathfinder = *gateway->nullkiller->pathfinder;
+	const auto expected = pathfinder.getPathInfo(entrance->visitablePos());
+	ASSERT_FALSE(expected.empty());
+	std::vector<NK2AI::AIPathSummary> old;
+	pathfinder.calculatePathSummaries(old, entrance->visitablePos());
+	ASSERT_FALSE(old.empty());
+	gateway->nullkiller->decomposer->reset();
+	pathfinder.releaseWorkspace();
+	NK2AI::AIPath rejected;
+	EXPECT_FALSE(pathfinder.calculatePathInfo(rejected, old.front()));
+	NullkillerTest::preparePlanning(*gateway);
+	EXPECT_FALSE(pathfinder.calculatePathInfo(rejected, old.front()));
+	expectSamePaths(expected, pathfinder.getPathInfo(entrance->visitablePos()));
 }
 
 TEST_F(Nullkiller2_Behaviors_OneWayPortal, exhaustedPortalRouteRetainsReservationAndLocksHero)
