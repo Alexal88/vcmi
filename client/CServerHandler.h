@@ -20,6 +20,9 @@
 #include "../lib/mapping/ScenarioList.h"
 #include "../lib/gameState/GameStatistics.h"
 
+#include <atomic>
+#include <condition_variable>
+
 class GameConnection;
 class PlayerColor;
 struct StartInfo;
@@ -126,6 +129,12 @@ class CServerHandler final : public IServerAPI, public LobbyInfo, public INetwor
 	std::thread threadNetwork;
 
 	std::atomic<EClientState> state;
+	std::atomic<bool> gameplayRetiring = false;
+	std::atomic<bool> lowMemoryRecoveryActive = false;
+	std::atomic<unsigned int> activeGameplayPackCallbacks = 0;
+	std::mutex gameplayPackCallbacksMutex;
+	std::condition_variable gameplayPackCallbacksCondition;
+	ELoadMode recoveryLoadMode = ELoadMode::SINGLE;
 	bool lobbyPreviewMode = false;
 	std::function<void()> onLobbyPreviewJoin;
 
@@ -144,6 +153,8 @@ class CServerHandler final : public IServerAPI, public LobbyInfo, public INetwor
 
 	/// Stops replay and interfaces of the running game, they still exist afterwards
 	void stopGameplay();
+	void waitForGameplayPackCallbacks();
+	void completeLowMemoryRecovery(bool openLoadScreen);
 	/// Destroys interfaces and game state of a stopped game
 	void destroyGameplay();
 	void showMainMenu();
@@ -251,10 +262,19 @@ public:
 	void quickLoadGame();
 	void showHighScoresAndEndGameplay(PlayerColor player, bool victory, const StatisticDataSet & statistic);
 	void stopNetwork();
-	void waitForNetworkThread();
+	void waitForNetworkThread(bool interfaceMutexHeld = true);
 	void endNetwork();
 	void endGameplay();
 	void restartGameplay();
+	/// Recovery is available only in an active local single-player game.
+	bool canRecoverFromLowMemory();
+	bool requestLowMemoryRecovery();
+	/// True while recovery is quiescing gameplay or handing off to the load selection.
+	bool isLowMemoryRecoveryActive() const;
+	/// Advances recovery; returns true while retirement is still in progress.
+	bool pollLowMemoryRecovery(bool openLoadScreen = true);
+	/// Drains an accepted recovery before application shutdown. interfaceMutex must be held.
+	void drainLowMemoryRecoveryForShutdown();
 	/// Called once the server has returned to lobby with the next scenario of the campaign
 	void openNextCampaignScenarioLobby();
 	void sendNextCampaignScenario() const;

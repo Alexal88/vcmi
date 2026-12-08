@@ -10,8 +10,13 @@
 #pragma once
 
 #include "GameEngineUser.h"
+#ifdef VCMI_IOS
+#include "LowMemoryRecoveryPolicy.h"
+#endif
 
 #include "../lib/texts/CompositeTranslator.h"
+
+#include <optional>
 
 class CServerHandler;
 class GlobalLobbyClient;
@@ -40,6 +45,11 @@ class GameInstance final : boost::noncopyable, public IGameEngineUser
 	std::unique_ptr<CMapHandler> mapInstance;
 	std::shared_ptr<CMainMenu> mainMenuInstance;
 	CPlayerInterface * interfaceInstance;
+	std::optional<bool> deferredShutdown;
+#ifdef VCMI_IOS
+	LowMemoryRecoveryPolicy lowMemoryRecovery;
+	LowMemoryRecoveryPolicy::Clock::time_point nextMemoryRecoverySample{};
+#endif
 
 	void pauseAutoSave();
 
@@ -66,6 +76,7 @@ public:
 	void onUpdate() final;
 	bool capturedAllEvents() final;
 	bool wantsFrameRendered() final;
+	bool frameRenderingSuspended() const final;
 	void onShutdownRequested(bool askForConfirmation) final;
 	void onAppPaused() final;
 };

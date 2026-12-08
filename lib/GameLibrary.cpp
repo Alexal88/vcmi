@@ -48,6 +48,7 @@
 #include "BattleFieldHandler.h"
 #include "ObstacleHandler.h"
 #include "GameSettings.h"
+#include "LoadMemoryTrace.h"
 
 #include <vcmi/scripting/Service.h>
 
@@ -235,8 +236,10 @@ void GameLibrary::initializeLibrary()
 
 void GameLibrary::initializeLibrary(LibraryLoadContext & context)
 {
+	loadMemoryTrace::checkpoint(logGlobal, "library.begin");
 	createHandler(settingsHandler);
 	modh->initializeConfig(context);
+	loadMemoryTrace::checkpoint(logGlobal, "library.config.ready");
 
 	generaltexth = std::make_unique<CGeneralTextHandler>(*modh);
 	bth = std::make_unique<CBonusTypeHandler>(context);
@@ -265,8 +268,10 @@ void GameLibrary::initializeLibrary(LibraryLoadContext & context)
 
 	scriptHandler = std::make_unique<scripting::LuaModule>();
 	scriptHandler->installScripting(*scriptTypeHandler);
+	loadMemoryTrace::checkpoint(logGlobal, "library.mod-content.begin");
 	modh->load(context);
 	modh->afterLoad(context);
+	loadMemoryTrace::checkpoint(logGlobal, "library.mod-content.ready");
 
 	mapFormat = std::make_unique<MapFormatSettings>(*this);
 

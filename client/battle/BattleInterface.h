@@ -14,8 +14,14 @@
 #include "../gui/CIntObject.h"
 
 #include "../../lib/battle/BattleHex.h"
+#include "../../lib/battle/BattleTrace.h"
 #include "../../lib/spells/SpellAnimationItem.h"
 #include "../../lib/ConditionalWait.h"
+
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
 
 class CCreatureSet;
 class CGHeroInstance;
@@ -89,6 +95,20 @@ class BattleInterface
 {
 	using AwaitingAnimationAction = std::function<void()>;
 
+	struct AutofightingAIWorker
+	{
+		std::mutex mutex;
+		std::condition_variable condition;
+		std::deque<std::function<void()>> tasks;
+		std::thread thread;
+		bool stopRequested = false;
+		bool active = false;
+	};
+
+	std::shared_ptr<AutofightingAIWorker> autofightingAIWorker = std::make_shared<AutofightingAIWorker>();
+
+	bool runAutofightingAI(std::function<void()> action);
+
 	struct AwaitingAnimationEvents {
 		AwaitingAnimationAction action;
 		EAnimationEvents event;
@@ -114,6 +134,7 @@ class BattleInterface
 
 	/// ID of ongoing battle
 	BattleID battleID;
+	battleTrace::ActionMemoryCadence actionMemoryCadence;
 
 	void playIntroSoundAndUnlockInterface();
 	void onIntroSoundPlayed();
@@ -158,6 +179,10 @@ public:
 	void trySetActivePlayer( PlayerColor player ); // if in hotseat, will activate interface of chosen player
 	void activateStack(); //sets activeStack to stackToActivate etc. //FIXME: No, it's not clear at all
 	void requestAutofightingAIToTakeAction();
+	void requestStopAutofightingAI();
+	bool hasActiveAutofightingAI() const;
+	void joinFinishedAutofightingAI();
+	void waitForAutofightingAI(bool interfaceMutexHeld);
 
 
 	void sendCommand(BattleAction command, const CStack * actor = nullptr);

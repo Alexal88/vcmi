@@ -12,6 +12,7 @@
 
 #include "StdInc.h"
 #include "../Global.h"
+#include "../lib/LoadMemoryTrace.h"
 #include <vstd/DateUtils.h>
 
 #include "../client/ClientCommandManager.h"
@@ -19,6 +20,7 @@
 #include "../client/CPlayerInterface.h"
 #include "../client/CServerHandler.h"
 #include "../client/GameEngine.h"
+#include "../client/MemoryBudgetSetup.h"
 #include "../client/GameInstance.h"
 #include "../client/gui/CursorHandler.h"
 #include "../client/gui/WindowHandler.h"
@@ -251,6 +253,7 @@ int main(int argc, char * argv[])
 
 	logConfigurator.configureDefault();
 	logGlobal->info("Starting client of '%s'", GameConstants::VCMI_PROJECT_NAME_VERSIONED);
+	loadMemoryTrace::checkpoint(logGlobal, "client.start");
 	logGlobal->info("Creating console and configuring logger: %d ms", pomtime.getDiff());
 	logGlobal->info("The log file will be saved to %s", TextOperations::filesystemPathToUtf8(logPath));
 #ifdef VCMI_SDL3
@@ -336,7 +339,10 @@ int main(int argc, char * argv[])
 			if(library->getGameDataMode() == GameLibrary::GameDataMode::ROE)
 				handleFatalError("Heroes III: Restoration of Erathia (including HD Edition) data files are not supported!", false);
 
+			configureProcessMemoryBudget();
+			loadMemoryTrace::checkpoint(logGlobal, "client.video.begin");
 			ENGINE = std::make_unique<GameEngine>();
+			loadMemoryTrace::checkpoint(logGlobal, "client.video.end");
 		}
 
 		GAME = std::make_unique<GameInstance>();
@@ -374,13 +380,16 @@ int main(int argc, char * argv[])
 		}
 
 		setGameLibrary(std::move(library));
+		loadMemoryTrace::checkpoint(logGlobal, "client.library.ready");
 
 		if (ENGINE)
 		{
 			pomtime.getDiff();
 			ENGINE->initAudio();
+			loadMemoryTrace::checkpoint(logGlobal, "client.audio.ready");
 			graphics = new Graphics(); // should be before curh
 			ENGINE->renderHandler().onLibraryLoadingFinished(LIBRARY);
+			loadMemoryTrace::checkpoint(logGlobal, "client.graphics.ready");
 
 			CMessage::init();
 			logGlobal->info("Message handler: %d ms", pomtime.getDiff());
@@ -390,6 +399,7 @@ int main(int argc, char * argv[])
 		}
 
 		logGlobal->info("Initialization of VCMI (together): %d ms", total.getDiff());
+		loadMemoryTrace::checkpoint(logGlobal, "client.initialized");
 
 		session["autoSkip"].Bool()  = vm.count("autoSkip");
 		session["oneGoodAI"].Bool() = vm.count("oneGoodAI");
@@ -446,32 +456,29 @@ int main(int argc, char * argv[])
 
 		const auto & cleanupEngine = [&logConfigurator]()
 		{
-			if(settings["session"]["headless"].Bool() && GAME->server().client)
-				GAME->server().endGameplay();
+			const bool headless = settings["session"]["headless"].Bool();
+			{
+				// Teardown may temporarily release this mutex while client work drains.
+				std::unique_lock<std::mutex> interfaceLock;
+				if(ENGINE)
+					interfaceLock = std::unique_lock<std::mutex>(ENGINE->interfaceMutex);
 
-			if(ENGINE)
-			{
-				//aquire interfaceMutex to prevent undefined behavior on vstd::makeUnlockGuard(ENGINE->interfaceMutex)
-				std::scoped_lock interfaceLock(ENGINE->interfaceMutex);
-				GAME->server().endNetwork();
-			}
-			else
-			{
-				GAME->server().endNetwork();
-			}
-
-			if(!settings["session"]["headless"].Bool())
-			{
-				if(GAME->server().client)
+				if(headless && GAME->server().client)
 					GAME->server().endGameplay();
-
-				if (ENGINE)
-					ENGINE->windows().clear();
+				GAME->server().drainLowMemoryRecoveryForShutdown();
+				GAME->server().endNetwork();
+				if(!headless)
+				{
+					if(GAME->server().client)
+						GAME->server().endGameplay();
+					if(ENGINE)
+						ENGINE->windows().clear();
+				}
 			}
 
 			GAME.reset();
 
-			if(!settings["session"]["headless"].Bool())
+			if(!headless)
 			{
 				CMessage::dispose();
 				delete graphics;

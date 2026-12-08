@@ -40,6 +40,7 @@ set(lib_SRCS
 
 	vstd/DateUtils.cpp
 	vstd/StringUtils.cpp
+	memory/MemoryBudget.cpp
 
 	CConfigHandler.cpp
 	CConsoleHandler.cpp
@@ -368,6 +369,7 @@ set_source_files_properties(${CMAKE_BINARY_DIR}/Version.cpp
 )
 
 set(lib_HEADERS
+	memory/MemoryBudget.h
 	../include/vstd/CLoggerBase.h
 	../include/vstd/DateUtils.h
 	../include/vstd/StringUtils.h
@@ -405,6 +407,7 @@ set(lib_HEADERS
 
 	logging/CBasicLogConfigurator.h
 	logging/CLogger.h
+	logging/SessionLogArchive.h
 	logging/VisualLogger.h
 
 	network/HttpDownloader.h
