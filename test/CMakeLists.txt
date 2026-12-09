@@ -81,6 +81,8 @@ set(test_SRCS
 		modding/ModManagerTest.cpp
 		modding/ModSnapshotTest.cpp
 
+		memory/MemoryBudgetTest.cpp
+
 		quest/QuestTest.cpp
 		quest/QuestAssertions.cpp
 		quest/QuestScenarios.cpp
