@@ -24,7 +24,8 @@ class HdImageLoader;
 
 class RenderHandler final : public IRenderHandler
 {
-	/// Bumped on every draw that had to use a stand-in for an unfinished upscale
+	friend class ScalableImageShared;
+	std::atomic<bool> preloadingPaletteFrames{false};
 	static std::atomic<uint32_t> placeholderDraws;
 
 	using AnimationLayoutMap = std::map<size_t, std::vector<ImageLocator>>;
@@ -59,7 +60,8 @@ class RenderHandler final : public IRenderHandler
 
 	void addImageListEntry(size_t index, size_t group, const std::string & listName, const std::string & imageName);
 	void addImageListEntries(const EntityService * service);
-	void storeCachedImage(const ImageLocator & locator, std::shared_ptr<ScalableImageShared> image);
+	void storeCachedImage(const SharedImageLocator & locator, std::shared_ptr<ScalableImageShared> image);
+	void imageDrawn(const SharedImageLocator & locator, const std::shared_ptr<ScalableImageShared> & image);
 
 	std::shared_ptr<ScalableImageShared> loadImageImpl(const ImageLocator & config);
 

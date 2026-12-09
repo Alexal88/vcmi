@@ -48,6 +48,7 @@ struct ScalableImageParameters : boost::noncopyable
 
 class ScalableImageShared final : public ICacheableAsset, public std::enable_shared_from_this<ScalableImageShared>, boost::noncopyable
 {
+	friend class RenderHandler;
 	static constexpr int scalingSize = 5; // 0-4 range. TODO: switch to 1-4 since there is no '0' scaling
 	static constexpr int maxFlips = 4;
 
@@ -82,6 +83,7 @@ class ScalableImageShared final : public ICacheableAsset, public std::enable_sha
 	/// Set when releaseMemory() dropped the generated variants. The next draw builds them again,
 	/// standing in with the stretched 1x image until that finishes.
 	bool variantsReleased = false;
+	std::atomic<uint32_t> preparingImages{0};
 
 	/// If set, releaseMemory() keeps everything
 	bool permanent = false;
@@ -99,6 +101,8 @@ class ScalableImageShared final : public ICacheableAsset, public std::enable_sha
 	/// True while any variant needed for this draw is still being upscaled, in which case
 	/// only the 1x image may be used
 	bool anyVariantLoading(int scalingFactor, const ScalableImageParameters & parameters) const;
+	bool hasLoadingVariants() const;
+	mutable std::atomic<size_t> measuredBytes{sizeof(ScalableImageShared)};
 
 	void loadScaledImages(int8_t scalingFactor, PlayerColor color);
 
