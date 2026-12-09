@@ -238,8 +238,8 @@ Canvas::~Canvas()
 
 	// owners are released on whichever thread drops them, and a texture may only be
 	// destroyed on the rendering thread
-	if(ownsRenderTarget && renderTarget && renderTargetGeneration == GpuResources::get().generation())
-		GpuResources::get().destroyTextureDeferred(renderTarget);
+	if(ownsRenderTarget)
+		GpuResources::get().destroyTextureDeferred(renderTarget, renderTargetGeneration);
 }
 
 void Canvas::drawViaScratchSurface(const Point & pos, const Point & size, const std::function<void(SDL_Surface *)> & render)
