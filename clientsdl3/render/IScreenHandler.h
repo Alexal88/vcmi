@@ -60,10 +60,11 @@ public:
 	/// Returns canvas that can be used to display objects on screen
 	virtual Canvas getScreenCanvas() const = 0;
 
-	/// Synchronizes internal screen texture. Screen canvas may not be modified during this call
+	/// Snapshots pending software-screen damage into owned memory. Called under interfaceMutex;
+	/// SDL texture transfer is deferred until presentScreenTexture after the mutex is released.
 	virtual void updateScreenTexture() = 0;
 
-	/// Presents screen texture on the screen
+	/// Uploads the owned screen snapshot and presents it. Called after interfaceMutex is released.
 	virtual void presentScreenTexture() = 0;
 
 	/// Returns list of resolutions supported by current screen
