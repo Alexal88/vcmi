@@ -13,6 +13,8 @@
 #include "../../lib/Point.h"
 #include "../../lib/filesystem/ResourcePath.h"
 
+#include <chrono>
+
 class ObjectInstanceID;
 class CGObjectInstance;
 
@@ -78,8 +80,19 @@ public:
 
 class MapRendererObjects
 {
-	std::map<std::pair<AnimationPath, EImageBlitMode>, std::shared_ptr<CAnimation>> animations;
-	mutable std::map<ImagePath, std::shared_ptr<IImage>> images;
+	using Clock = std::chrono::steady_clock;
+
+	template<typename Asset>
+	struct CachedAsset
+	{
+		std::shared_ptr<Asset> asset;
+		Clock::time_point lastUsed;
+	};
+
+	std::map<std::pair<AnimationPath, EImageBlitMode>, CachedAsset<CAnimation>> animations;
+	mutable std::map<ImagePath, CachedAsset<IImage>> images;
+	Clock::time_point frameTime{};
+	Clock::time_point nextAssetTrim{};
 
 	/// Everything the checksum needs to know about one object in one animation group:
 	/// whether it animates at all, and how large its sprite is.
@@ -116,7 +129,6 @@ class MapRendererObjects
 	const ObjectImages & getObjectImages(IMapRendererContext & context, const CGObjectInstance * object);
 
 	const ObjectChecksumInfo & getChecksumInfo(IMapRendererContext & context, const CGObjectInstance * object, size_t groupIndex);
-
 	std::shared_ptr<CAnimation> getBodyAnimation(const CGObjectInstance * obj);
 	std::shared_ptr<CAnimation> getShadowAnimation(const CGObjectInstance * obj);
 	std::shared_ptr<CAnimation> getColorOverlayAnimation(const CGObjectInstance * obj);
