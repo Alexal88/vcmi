@@ -17,6 +17,7 @@
 #endif
 
 #include "SDLImage.h"
+#include "SDLImageScaler.h"
 #include "ScalableImage.h"
 #include "FontChain.h"
 #include "GpuResources.h"
@@ -90,6 +91,7 @@ PlaceholderDrawCounts RenderHandler::getPlaceholderDrawCount() const
 
 void RenderHandler::reclaimEvictedAssets()
 {
+	SDLImageScaler::drainDeferredSurfaces();
 	if(preloadingPaletteFrames.load())
 		return;
 	retainedAssets.beginFrame();
@@ -169,6 +171,7 @@ uint64_t RenderHandler::reclaimProcessMemory(uint64_t requestedBytes, bool inclu
 			return true;
 		});
 	GpuResources::get().processPendingTextureDestruction();
+	SDLImageScaler::drainDeferredSurfaces();
 #ifdef VCMI_APPLE
 	malloc_zone_pressure_relief(nullptr, 0);
 #endif
@@ -260,7 +263,10 @@ RenderHandler::RenderHandler()
 	logGlobal->info("Asset cache budget: %d MiB", static_cast<int>(budget / 1024 / 1024));
 }
 
-RenderHandler::~RenderHandler() = default;
+RenderHandler::~RenderHandler()
+{
+	SDLImageScaler::drainDeferredSurfaces();
+}
 
 std::shared_ptr<CDefFile> RenderHandler::getAnimationFile(const AnimationPath & path)
 {
