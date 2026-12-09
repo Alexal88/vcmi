@@ -73,6 +73,16 @@ static size_t assetCacheBudget()
 	return std::clamp<size_t>(systemBytes / 16, 64u * 1024 * 1024, 512u * 1024 * 1024);
 }
 
+static uint64_t generatedImageAllocationPeak(const Point & size)
+{
+	if(size.x <= 0 || size.y <= 0)
+		return 0;
+	// Cropping may align the height to four rows. Include cut/output/blur/optimizer storage.
+	const uint64_t pixels = static_cast<uint64_t>(size.x) * (static_cast<uint64_t>(size.y) + 3);
+	return pixels > std::numeric_limits<uint64_t>::max() / 16
+		? std::numeric_limits<uint64_t>::max() : pixels * 16;
+}
+
 void RenderHandler::notifyPlaceholderDrawn()
 {
 	++placeholderDraws;
@@ -683,12 +693,35 @@ std::shared_ptr<SDLImageShared> RenderHandler::loadScaledImage(const ImageLocato
 
 	if(img)
 	{
-		if(isShadow && generateShadow)
-			img = img->drawShadow((*locator.generateShadow) == SharedImageLocator::ShadowMode::SHADOW_SHEAR);
-		if(isOverlay && generateOverlay && (*locator.generateOverlay) == SharedImageLocator::OverlayMode::OVERLAY_OUTLINE)
-			img = img->drawOutline(Colors::WHITE, 1);
+		MemoryBudget::Reservation generationReservation;
+		uint64_t generationBytes = 0;
+		if((isShadow && generateShadow) || (isOverlay && generateOverlay))
+		{
+			generationBytes = generatedImageAllocationPeak(img->contentRect().dimensions());
+			if(locator.scalingFactor > 1)
+			{
+				generationReservation = reserveImageMemory(generationBytes);
+				if(generationReservation.admission() == MemoryAdmission::Denied)
+					throw MemoryAllocationDeferred(generationBytes);
+			}
+			else
+				prepareImageAllocation(generationBytes);
+		}
+		try
+		{
+			if(isShadow && generateShadow)
+				img = img->drawShadow((*locator.generateShadow) == SharedImageLocator::ShadowMode::SHADOW_SHEAR);
+			if(img && isOverlay && generateOverlay && (*locator.generateOverlay) == SharedImageLocator::OverlayMode::OVERLAY_OUTLINE)
+				img = img->drawOutline(Colors::WHITE, 1);
+		}
+		catch(const std::runtime_error & error)
+		{
+			logGlobal->error("Image generation allocation deferred: %s", error.what());
+			MemoryBudget::instance().notifyPressureWarning();
+			throw MemoryAllocationDeferred(generationBytes);
+		}
 
-		if(locator.scalingFactor == 1)
+		if(img && locator.scalingFactor == 1)
 			img->setAsyncUpscale(false); // no base image, needs to be done in sync
 	}
 
