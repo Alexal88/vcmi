@@ -1000,7 +1000,8 @@ Canvas ScreenHandler::createOffscreenCanvas(const Point & size) const
 		return Canvas(size, CanvasScalingPolicy::AUTO);
 
 	const Point pixels = size * getScalingFactor();
-	SDL_Texture * target = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, pixels.x, pixels.y);
+	SDL_Texture * target = GpuResources::get().registerTexture(
+		SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, pixels.x, pixels.y));
 
 	if(!target)
 	{
