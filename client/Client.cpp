@@ -38,6 +38,7 @@
 #include "../lib/UnlockGuard.h"
 #include "../lib/mapObjects/army/CArmedInstance.h"
 #include "../lib/mapping/CMapService.h"
+#include "../lib/memory/MemoryBudget.h"
 #include "../lib/pathfinder/CGPathNode.h"
 #include "../lib/serializer/GameConnection.h"
 
@@ -611,6 +612,25 @@ void CClient::battleStarted(const BattleID & battleID)
 			}
 		}
 	}
+
+#ifdef VCMI_IOS
+	const auto & activeBattle = CPlayerInterface::battleInt;
+	if(activeBattle && activeBattle->getBattleID() == battleID && adventureInt)
+	{
+		const auto memory = MemoryBudget::instance().observe();
+		if(memory.calibratedLimitBytes || memory.pressureWarning)
+		{
+			ENGINE->dispatchMainThread([map = std::weak_ptr(adventureInt), battle = std::weak_ptr(activeBattle)]()
+			{
+				const auto activeMap = map.lock();
+				const auto queuedBattle = battle.lock();
+				if(!activeMap || activeMap != adventureInt || !queuedBattle || queuedBattle != CPlayerInterface::battleInt)
+					return;
+				activeMap->suspendMapGraphicsForBattle();
+			});
+		}
+	}
+#endif
 
 	if(info->tacticDistance)
 	{

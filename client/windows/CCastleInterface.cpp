@@ -52,6 +52,7 @@
 #include "../../lib/texts/CGeneralTextHandler.h"
 #include "../../lib/IGameSettings.h"
 #include "../../lib/GameConstants.h"
+#include "../../lib/memory/MemoryBudget.h"
 #include "../../lib/gameState/UpgradeInfo.h"
 #include "../../lib/StartInfo.h"
 #include "../../lib/callback/CCallback.h"
@@ -1277,6 +1278,36 @@ void CCastleBuildings::openMagesGuild()
 
 void CCastleBuildings::openTownHall()
 {
+#ifdef VCMI_IOS
+	// The hall redraws the entire window stack. Keep the published map frame behind the castle.
+	if(adventureInt && GAME->interface()->castleInt
+		&& ENGINE->windows().isTopWindow(GAME->interface()->castleInt))
+	{
+		auto & memoryBudget = MemoryBudget::instance();
+		const auto before = memoryBudget.observe();
+		if(before.state == MemorySampleState::Valid && before.calibratedLimitBytes != 0
+			&& before.sample.headroom.bytes && *before.sample.headroom.bytes < before.reserveBytes)
+		{
+			adventureInt->suspendMapGraphicsForBattle();
+
+			// The map scene release may be enough on its own. Only evict additional
+			// rebuildable assets when measured headroom still falls below the reserve.
+			const auto afterSceneRelease = memoryBudget.observe();
+			if(afterSceneRelease.state == MemorySampleState::Valid && afterSceneRelease.sample.headroom.bytes
+				&& *afterSceneRelease.sample.headroom.bytes < afterSceneRelease.reserveBytes)
+			{
+				const auto requestedBytes = afterSceneRelease.reserveBytes - *afterSceneRelease.sample.headroom.bytes;
+				try
+				{
+					ENGINE->renderHandler().reclaimProcessMemory(requestedBytes);
+				}
+				catch(const std::bad_alloc &)
+				{
+				}
+			}
+		}
+	}
+#endif
 	ENGINE->windows().createAndPushWindow<CHallInterface>(town);
 }
 

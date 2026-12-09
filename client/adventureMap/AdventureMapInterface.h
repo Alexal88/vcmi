@@ -225,6 +225,7 @@ public:
 
 	/// returns area of screen covered by terrain (main game area)
 	Rect terrainAreaPixels() const;
+	void suspendMapGraphicsForBattle();
 
 	/// opens world view at default scale
 	void openWorldView();

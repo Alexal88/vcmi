@@ -73,6 +73,9 @@ std::unique_ptr<Canvas> MapViewCache::createCanvas(const Point & size) const
 
 void MapViewCache::ensureCanvases()
 {
+	if(!mapRenderer)
+		mapRenderer = std::make_unique<MapRenderer>();
+
 	const bool useGpu = useGpuLayer && ENGINE->screenHandler().isGpuRenderingEnabled();
 
 	// On the GPU the cache normally keeps its tiles unscaled and scales them while blitting,
@@ -88,10 +91,13 @@ void MapViewCache::ensureCanvases()
 	model->setCacheAtNativeSize(cacheAtNativeSize);
 
 	const Point cacheDimensions = model->getCacheDimensionsPixels();
+	const int scaling = ENGINE->screenHandler().getScalingFactor();
 
-	// only the native cache changes size during play - it follows the number of visible tiles,
-	// while the ready-scaled one is measured from the window and stays as it was
-	const bool dimensionsStale = cacheAtNativeSize && cachedCanvasDimensions != cacheDimensions;
+	// The native cache follows the visible tile count; the ready-scaled cache follows the window.
+	// Both must be recreated if their configured size changes (including a display resize).
+	const bool dimensionsStale = terrain && (cachedCanvasDimensions != cacheDimensions || cachedCanvasScaling != scaling);
+	const bool configurationChanged = terrain
+		&& (canvasesOnGpu != useGpu || cachedAtNativeSize != cacheAtNativeSize || dimensionsStale);
 
 	if(terrain && intermediate && (!motionRasterEnabled || motionIntermediate)
 		&& canvasesOnGpu == useGpu && cachedAtNativeSize == cacheAtNativeSize && !dimensionsStale)
@@ -105,10 +111,15 @@ void MapViewCache::ensureCanvases()
 	canvasesOnGpu = useGpu;
 	cachedAtNativeSize = cacheAtNativeSize;
 	cachedCanvasDimensions = cacheDimensions;
+	cachedCanvasScaling = scaling;
+	if(configurationChanged)
+	{
+		terrain.reset();
+		intermediate.reset();
+	}
 
-	intermediate = createCanvas(MapViewModel::getNativeTileSize());
-	terrain = createCanvas(cacheDimensions);
-	terrainTransition = createCanvas(model->getPixelsVisibleDimensions());
+	if(!intermediate)
+		intermediate = createCanvas(MapViewModel::getNativeTileSize());
 	motionIntermediate.reset();
 	motionRasterAvailable = false;
 	if (motionRasterEnabled)
@@ -116,10 +127,94 @@ void MapViewCache::ensureCanvases()
 		motionIntermediate = std::make_unique<Canvas>(createMotionRasterCanvas(MapViewModel::getNativeTileSize()));
 		motionRasterAvailable = !canvasesOnGpu || motionIntermediate->isRenderTarget();
 	}
+	if(!terrain)
+		terrain = createCanvas(cacheDimensions);
+	if(terrainTransition && cachedTransitionDimensions != model->getPixelsVisibleDimensions())
+		terrainTransition.reset();
 
 	// the new canvases are empty, so nothing cached about the old ones still holds
 	std::fill_n(terrainChecksum.data(), terrainChecksum.num_elements(), TileChecksum{});
 	std::fill_n(tilesUpToDate.data(), tilesUpToDate.num_elements(), false);
+}
+
+void MapViewCache::ensureTransitionCanvas()
+{
+	const Point dimensions = model->getPixelsVisibleDimensions();
+	if(!terrainTransition || cachedTransitionDimensions != dimensions)
+	{
+		terrainTransition = createCanvas(dimensions);
+		cachedTransitionDimensions = dimensions;
+	}
+}
+
+bool MapViewCache::isBackdropInvalidated() const
+{
+	const bool useGpu = useGpuLayer && ENGINE->screenHandler().isGpuRenderingEnabled();
+	return !terrain || cachedCanvasDimensions != model->getCacheDimensionsPixels()
+		|| cachedCanvasScaling != ENGINE->screenHandler().getScalingFactor() || canvasesOnGpu != useGpu
+		|| cachedPosition != model->getMapViewCenter() || cachedSize != model->getSingleTileSize()
+		|| cachedLevel != model->getLevel();
+}
+
+namespace
+{
+uint64_t estimateCanvasBytes(const std::unique_ptr<Canvas> & canvas)
+{
+	if(!canvas)
+		return 0;
+
+	const auto area = canvas->getRenderArea();
+	return static_cast<uint64_t>(std::max(0, area.w)) * static_cast<uint64_t>(std::max(0, area.h)) * 4;
+}
+}
+
+void MapViewCache::suspendForBattle(bool preserveTransitionSnapshot)
+{
+	assert(ENGINE->amIGuiThread());
+	if(suspendedForBattle)
+		return;
+	if(!hasPublishedMapFrame || !terrain)
+		return;
+
+	const uint64_t transitionBytes = preserveTransitionSnapshot ? 0 : estimateCanvasBytes(terrainTransition);
+	const uint64_t intermediateBytes = estimateCanvasBytes(intermediate);
+	const uint64_t motionBytes = estimateCanvasBytes(motionIntermediate);
+	const uint64_t estimatedBytes = transitionBytes + intermediateBytes + motionBytes;
+
+	// The screen may keep a borrowed pointer to terrain, and a battle window can leave map edges
+	// visible. Retain the last composed terrain and GPU layer until the map is shown again.
+	intermediate.reset();
+	motionIntermediate.reset();
+	mapRenderer.reset();
+	if(!preserveTransitionSnapshot)
+		terrainTransition.reset();
+	if(estimatedBytes)
+	{
+		try
+		{
+			ENGINE->renderHandler().reclaimProcessMemory(estimatedBytes);
+		}
+		catch(const std::bad_alloc &)
+		{
+		}
+	}
+
+	motionRaster.reset();
+	motionRasterAvailable = false;
+	invalidateRasterQuality();
+	suspendedForBattle = true;
+}
+
+void MapViewCache::resumeFromBattle(bool transitionActive)
+{
+	assert(ENGINE->amIGuiThread());
+	if(!suspendedForBattle)
+		return;
+
+	if(!transitionActive || (terrainTransition && cachedTransitionDimensions != model->getPixelsVisibleDimensions()))
+		terrainTransition.reset();
+	suspendedForBattle = false;
+	invalidateRasterQuality();
 }
 
 void MapViewCache::invalidateRasterQuality()
@@ -248,6 +343,9 @@ void MapViewCache::setViewMotion(bool activeFrame, bool animationMoving, bool ho
 
 void MapViewCache::update(const std::shared_ptr<IMapRendererContext> & context)
 {
+	if(suspendedForBattle)
+		return;
+
 	ensureCanvases();
 
 	Rect dimensions = model->getTilesTotalRect();
@@ -391,6 +489,7 @@ void MapViewCache::present(const Rect & targetArea)
 	});
 
 	ENGINE->screenHandler().presentFromCanvas(GpuRenderLayer::MAP, *terrain, regions);
+	hasPublishedMapFrame = true;
 
 	// the whole window was handed over, so nothing is waiting to be drawn from the cache
 	std::fill_n(tilesUpToDate.data(), tilesUpToDate.num_elements(), true);
@@ -407,14 +506,21 @@ bool MapViewCache::needsOwnLayer(const std::shared_ptr<IMapRendererContext> & co
 
 void MapViewCache::render(const std::shared_ptr<IMapRendererContext> & context, Canvas & target, bool fullRedraw)
 {
-	ensureCanvases();
+	if(suspendedForBattle && isBackdropInvalidated())
+	{
+		resumeFromBattle(false);
+		update(context);
+	}
+
+	if(!suspendedForBattle)
+		ensureCanvases();
 
 	bool mapMoved = (cachedPosition != model->getMapViewCenter());
 	bool textOverlayVisible = context->showTextOverlay();
 	bool overlayVisible = context->showImageOverlay() || textOverlayVisible;
 	bool overlayVisibilityChanged = overlayVisible != overlayWasVisible;
 	// redraw text overlay backgrounds; track dirty overlay tiles if this becomes expensive.
-	bool lazyUpdate = !textOverlayVisible && !overlayVisibilityChanged && !mapMoved && !fullRedraw && vstd::isAlmostZero(context->viewTransitionProgress());
+	bool lazyUpdate = !suspendedForBattle && !textOverlayVisible && !overlayVisibilityChanged && !mapMoved && !fullRedraw && vstd::isAlmostZero(context->viewTransitionProgress());
 
 	Rect dimensions = model->getTilesTotalRect();
 
@@ -505,16 +611,20 @@ void MapViewCache::render(const std::shared_ptr<IMapRendererContext> & context, 
 		}
 	}
 
-	if(!vstd::isAlmostZero(context->viewTransitionProgress()))
+	if(terrainTransition && !vstd::isAlmostZero(context->viewTransitionProgress()))
 		target.drawTransparent(*terrainTransition, Point(0, 0), 1.0 - context->viewTransitionProgress());
 
 	cachedPosition = model->getMapViewCenter();
 	overlayWasVisible = overlayVisible;
 	updatedThisFrame = false;
+	hasPublishedMapFrame = true;
 }
 
 void MapViewCache::exportMapLevel(const std::shared_ptr<IMapRendererContext> & context, int level, const boost::filesystem::path & path)
 {
+	if(suspendedForBattle)
+		return;
+
 	const int3 mapSize = context->getMapSize();
 	const Point tileSize = MapViewModel::getNativeTileSize();
 
@@ -554,6 +664,12 @@ void MapViewCache::exportMapLevel(const std::shared_ptr<IMapRendererContext> & c
 
 void MapViewCache::createTransitionSnapshot(const std::shared_ptr<IMapRendererContext> & context)
 {
+	if(suspendedForBattle)
+		return;
+
+	if (motionRaster.reset())
+		invalidateRasterQuality();
 	update(context);
+	ensureTransitionCanvas();
 	render(context, *terrainTransition, true);
 }
