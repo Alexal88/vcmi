@@ -115,20 +115,35 @@ std::shared_ptr<IImage> MapViewCache::getOverlayImageForTile(const std::shared_p
 	return nullptr;
 }
 
-void MapViewCache::invalidate(const std::shared_ptr<IMapRendererContext> & context, const ObjectInstanceID & object)
+size_t MapViewCache::invalidateTiles(const int3 * tiles, size_t count)
 {
-	for(size_t cacheY = 0; cacheY < terrainChecksum.shape()[1]; ++cacheY)
+	if(!terrainChecksum.shape()[0] || !terrainChecksum.shape()[1])
+		return 0;
+
+	size_t invalidated = 0;
+	for(size_t i = 0; i < count; ++i)
 	{
-		for(size_t cacheX = 0; cacheX < terrainChecksum.shape()[0]; ++cacheX)
-		{
-			auto & entry = terrainChecksum[cacheX][cacheY];
+		const auto & tile = tiles[i];
+		if(tile.z != cachedLevel)
+			continue;
 
-			int3 tile(entry.tileX, entry.tileY, cachedLevel);
+		const size_t cacheX = (terrainChecksum.shape()[0] + tile.x) % terrainChecksum.shape()[0];
+		const size_t cacheY = (terrainChecksum.shape()[1] + tile.y) % terrainChecksum.shape()[1];
+		auto & entry = terrainChecksum[cacheX][cacheY];
 
-			if(context->isInMap(tile) && vstd::contains(context->getObjects(tile), object))
-				entry = TileChecksum{};
-		}
+		// The cache wraps around when the map window scrolls. A stale coordinate may
+		// share the slot with a different tile, so only invalidate the matching tile.
+		if(entry.tileX != tile.x || entry.tileY != tile.y)
+			continue;
+
+		entry = TileChecksum{};
+		tilesUpToDate[cacheX][cacheY] = false;
+		++invalidated;
 	}
+
+	if(invalidated > 0)
+		updatedThisFrame = false;
+	return invalidated;
 }
 
 /// Terrain animation is unstaggered, so every animated tile goes dirty on the same frame. Drawing

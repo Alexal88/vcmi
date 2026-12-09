@@ -414,6 +414,15 @@ void MapViewController::fadeInObject(const CGObjectInstance * obj)
 	fadingInContext->progress = 0.0;
 }
 
+void MapViewController::invalidateObject(const CGObjectInstance * obj)
+{
+	const auto tiles = state->usedTiles.find(obj->id);
+	if(tiles == state->usedTiles.end())
+		return;
+
+	view->invalidateTiles(tiles->second.data(), tiles->second.size());
+}
+
 void MapViewController::removeObject(const CGObjectInstance * obj)
 {
 	if (obj->ID == Obj::BOAT)
@@ -421,7 +430,7 @@ void MapViewController::removeObject(const CGObjectInstance * obj)
 		auto * boat = dynamic_cast<const CGBoat*>(obj);
 		if (boat->getBoardedHero())
 		{
-			view->invalidate(context, boat->getBoardedHero()->id);
+			invalidateObject(boat->getBoardedHero());
 			state->removeObject(boat->getBoardedHero());
 		}
 	}
@@ -431,19 +440,19 @@ void MapViewController::removeObject(const CGObjectInstance * obj)
 		auto * hero = dynamic_cast<const CGHeroInstance*>(obj);
 		if (hero->inBoat())
 		{
-			view->invalidate(context, hero->getBoat()->id);
+			invalidateObject(hero->getBoat());
 			state->removeObject(hero->getBoat());
 		}
 	}
 
-	view->invalidate(context, obj->id);
+	invalidateObject(obj);
 	state->removeObject(obj);
 }
 
 void MapViewController::addObject(const CGObjectInstance * obj)
 {
 	state->addObject(obj);
-	view->invalidate(context, obj->id);
+	invalidateObject(obj);
 }
 
 void MapViewController::onBeforeHeroEmbark(const CGHeroInstance * obj, const int3 & from, const int3 & dest)

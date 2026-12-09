@@ -69,6 +69,7 @@ private:
 	void fadeOutObject(const CGObjectInstance * obj);
 	void fadeInObject(const CGObjectInstance * obj);
 
+	void invalidateObject(const CGObjectInstance * obj);
 	void removeObject(const CGObjectInstance * obj);
 	void addObject(const CGObjectInstance * obj);
 

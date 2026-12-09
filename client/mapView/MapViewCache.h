@@ -11,8 +11,9 @@
 
 #include "../../lib/Point.h"
 #include "../../lib/Rect.h"
+#include "../../lib/int3.h"
 
-class ObjectInstanceID;
+#include <cstddef>
 
 class IImage;
 class CAnimation;
@@ -110,8 +111,8 @@ public:
 	MapViewCache(const std::shared_ptr<MapViewModel> & model, bool useGpuLayer);
 	~MapViewCache();
 
-	/// invalidates cache of specified object
-	void invalidate(const std::shared_ptr<IMapRendererContext> & context, const ObjectInstanceID & object);
+	/// invalidates cached tiles affected by an object
+	size_t invalidateTiles(const int3 * tiles, size_t count);
 
 	/// updates internal terrain cache according to provided time delta
 	/// True when update() already ran this frame and the view still shows the same tiles. A scroll
