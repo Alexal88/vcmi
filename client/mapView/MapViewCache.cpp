@@ -180,12 +180,15 @@ void MapViewCache::updateTile(const std::shared_ptr<IMapRendererContext> & conte
 	newCacheEntry.tileY = coordinates.y;
 	newCacheEntry.checksum = mapRenderer->getTileChecksum(*context, coordinates);
 
-	if(cachedLevel == coordinates.z && oldCacheEntry == newCacheEntry && !context->tileAnimated(coordinates))
+	const auto now = std::chrono::steady_clock::now();
+	const bool retryPlaceholder = oldCacheEntry.placeholderRetryDue(now);
+	if(cachedLevel == coordinates.z && oldCacheEntry == newCacheEntry && !context->tileAnimated(coordinates) && !retryPlaceholder)
 		return;
 
 	// only an animation step may wait - a scrolled-in or genuinely changed tile is drawn now
 	const bool holdsSameTile = oldCacheEntry.tileX == coordinates.x && oldCacheEntry.tileY == coordinates.y;
 	const bool animationOnly = cachedLevel == coordinates.z && holdsSameTile
+		&& !retryPlaceholder
 		&& !context->tileAnimated(coordinates)
 		&& differsOnlyInTerrainAnimation(oldCacheEntry.checksum, newCacheEntry.checksum);
 
@@ -201,7 +204,7 @@ void MapViewCache::updateTile(const std::shared_ptr<IMapRendererContext> & conte
 
 	Canvas target = getTile(coordinates);
 
-	const uint32_t placeholdersBefore = ENGINE->renderHandler().getPlaceholderDrawCount();
+	const auto placeholdersBefore = ENGINE->renderHandler().getPlaceholderDrawCount();
 
 	if(model->getCacheTileSize() == MapViewModel::getNativeTileSize())
 	{
@@ -216,11 +219,14 @@ void MapViewCache::updateTile(const std::shared_ptr<IMapRendererContext> & conte
 	if(context->filterGrayscale())
 		target.applyGrayscale();
 
-	// A tile drawn from a stretched stand-in is not final. Leaving its checksum empty keeps
-	// it out of the cache, so it is drawn again until the upscale it waits for has finished.
-	const bool usedPlaceholder = ENGINE->renderHandler().getPlaceholderDrawCount() != placeholdersBefore;
+	// A stand-in stays cached between bounded retries, even while admission is denied.
+	const auto placeholdersAfter = ENGINE->renderHandler().getPlaceholderDrawCount();
+	const bool usedPlaceholder = placeholdersAfter.total != placeholdersBefore.total;
+	const bool memoryDeferred = placeholdersAfter.memoryDeferred != placeholdersBefore.memoryDeferred;
 
-	oldCacheEntry = usedPlaceholder ? TileChecksum{} : newCacheEntry;
+	oldCacheEntry = usedPlaceholder && !memoryDeferred ? TileChecksum{} : newCacheEntry;
+	if(memoryDeferred)
+		oldCacheEntry.placeholderRetryAt = now + std::chrono::milliseconds(250);
 	tilesUpToDate[cacheX][cacheY] = false;
 }
 

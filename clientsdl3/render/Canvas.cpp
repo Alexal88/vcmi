@@ -293,8 +293,10 @@ void Canvas::draw(const IImage& image, const Point & pos)
 	{
 		bindRenderTarget();
 
-		// an image that is still upscaling, or that the driver refused, has no texture yet
-		if(!image.drawTexture(GpuResources::get().renderer(), transformPos(pos), nullptr, getScalingFactor()))
+		// Memory-deferred draws retain their retry state without allocating a scratch copy.
+		const auto deferredBefore = ENGINE->renderHandler().getPlaceholderDrawCount().memoryDeferred;
+		if(!image.drawTexture(GpuResources::get().renderer(), transformPos(pos), nullptr, getScalingFactor())
+			&& ENGINE->renderHandler().getPlaceholderDrawCount().memoryDeferred == deferredBefore)
 			drawViaScratchSurface(pos, image.dimensions(), [&](SDL_Surface * target){ image.draw(target, Point(0, 0), nullptr, getScalingFactor()); });
 		return;
 	}
@@ -312,7 +314,9 @@ void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos)
 	if(renderTarget)
 	{
 		bindRenderTarget();
-		if(!image->drawTexture(GpuResources::get().renderer(), transformPos(pos), nullptr, getScalingFactor()))
+		const auto deferredBefore = ENGINE->renderHandler().getPlaceholderDrawCount().memoryDeferred;
+		if(!image->drawTexture(GpuResources::get().renderer(), transformPos(pos), nullptr, getScalingFactor())
+			&& ENGINE->renderHandler().getPlaceholderDrawCount().memoryDeferred == deferredBefore)
 			drawViaScratchSurface(pos, image->dimensions(), [&](SDL_Surface * target){ image->draw(target, Point(0, 0), nullptr, getScalingFactor()); });
 		return;
 	}
@@ -331,7 +335,9 @@ void Canvas::draw(const std::shared_ptr<IImage>& image, const Point & pos, const
 	if(renderTarget)
 	{
 		bindRenderTarget();
-		if(!image->drawTexture(GpuResources::get().renderer(), transformPos(pos), &realSourceRect, getScalingFactor()))
+		const auto deferredBefore = ENGINE->renderHandler().getPlaceholderDrawCount().memoryDeferred;
+		if(!image->drawTexture(GpuResources::get().renderer(), transformPos(pos), &realSourceRect, getScalingFactor())
+			&& ENGINE->renderHandler().getPlaceholderDrawCount().memoryDeferred == deferredBefore)
 			drawViaScratchSurface(pos, sourceRect.dimensions(), [&](SDL_Surface * target){ image->draw(target, Point(0, 0), &realSourceRect, getScalingFactor()); });
 		return;
 	}

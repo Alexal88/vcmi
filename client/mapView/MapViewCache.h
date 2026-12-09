@@ -31,6 +31,12 @@ class MapViewCache
 		int tileX = std::numeric_limits<int>::min();
 		int tileY = std::numeric_limits<int>::min();
 		std::array<uint8_t, 8> checksum{};
+		std::chrono::steady_clock::time_point placeholderRetryAt{};
+
+		bool placeholderRetryDue(std::chrono::steady_clock::time_point now) const
+		{
+			return placeholderRetryAt != std::chrono::steady_clock::time_point{} && now >= placeholderRetryAt;
+		}
 
 		bool operator==(const TileChecksum & other) const
 		{
