@@ -37,6 +37,11 @@ MemorySampleState sampleState(const ProcessMemorySample & sample,
 	return now - sample.sampledAt > maximumAge ? MemorySampleState::Stale : MemorySampleState::Valid;
 }
 
+uint64_t saturatingAdd(uint64_t left, uint64_t right)
+{
+	return right > std::numeric_limits<uint64_t>::max() - left ? std::numeric_limits<uint64_t>::max() : left + right;
+}
+
 void applyCalibration(ProcessMemorySample & sample, uint64_t limit)
 {
 	if(limit && !known(sample.headroom) && known(sample.footprint))
@@ -66,6 +71,61 @@ struct MemoryBudget::State
 	uint64_t systemWarningEpoch = 0;
 	bool pressureWarning = false;
 };
+
+MemoryReclaimer::MemoryReclaimer(Callback callback, std::chrono::milliseconds minimumInterval,
+	std::chrono::milliseconds lowYieldInterval)
+	: callback(std::move(callback)), minimumInterval(minimumInterval), lowYieldInterval(lowYieldInterval)
+{
+	if(!this->callback || minimumInterval.count() < 0 || lowYieldInterval.count() < 0)
+		throw std::invalid_argument("Memory reclaimer requires a callback and a nonnegative scan interval");
+}
+
+void MemoryReclaimer::notifyReclaimableChange()
+{
+	std::lock_guard lock(mutex);
+	++generation;
+}
+
+uint64_t MemoryReclaimer::reclaim(uint64_t requestedBytes, uint64_t warningEpoch, uint64_t systemWarningEpoch,
+	std::chrono::steady_clock::time_point now, bool requiredWouldExceedHeadroom)
+{
+	uint64_t startedGeneration;
+	{
+		std::lock_guard lock(mutex);
+		const bool freshSystemWarning = systemWarningEpoch && systemWarningEpoch > attemptedSystemWarningEpoch;
+		const bool warningHandled = !requestedBytes && warningEpoch && handledWarningEpoch == warningEpoch;
+		const bool unchangedEmptyCache = empty && emptyGeneration == generation && emptyWarningEpoch == warningEpoch;
+		const bool routineScanCoolingDown = !requiredWouldExceedHeadroom && nextRoutineScan && now < *nextRoutineScan;
+		if(active || (!freshSystemWarning && (warningHandled || unchangedEmptyCache || routineScanCoolingDown)))
+			return 0;
+		active = true;
+		if(freshSystemWarning)
+			attemptedSystemWarningEpoch = systemWarningEpoch;
+		if(minimumInterval.count())
+			nextRoutineScan = now + minimumInterval;
+		startedGeneration = generation;
+	}
+	auto reset = vstd::makeScopeGuard([this]
+	{
+		std::lock_guard lock(mutex);
+		active = false;
+	});
+	const uint64_t released = callback(requestedBytes);
+	{
+		std::lock_guard lock(mutex);
+		// Repeatedly dropping a few derived images is expensive near the process limit.
+		// Leave empty-scan generation tracking and urgent requests on their existing paths.
+		constexpr uint64_t oneMiB = 1024 * 1024;
+		if(lowYieldInterval > minimumInterval && released && released < oneMiB && released < requestedBytes / 8)
+			nextRoutineScan = now + lowYieldInterval;
+		if(released)
+			handledWarningEpoch = warningEpoch;
+		empty = released == 0;
+		emptyGeneration = startedGeneration;
+		emptyWarningEpoch = warningEpoch;
+	}
+	return released;
+}
 
 MemoryBudget::Reservation::Reservation(std::shared_ptr<State> state, uint64_t bytes, MemoryAdmission result)
 	: state(std::move(state)), bytes(bytes), result(result)
@@ -224,4 +284,24 @@ void MemoryBudget::acknowledgePressureWarning(uint64_t warningEpoch)
 		state->pressureWarning = false;
 		state->systemWarningEpoch = 0;
 	}
+}
+
+uint64_t MemoryBudget::reclaim(MemoryReclaimer & owner, uint64_t additionalBytes, bool requiredAllocation)
+{
+	const auto observation = observe();
+	uint64_t deficit = 0;
+	bool requiredWouldExceedHeadroom = false;
+	if(observation.state == MemorySampleState::Valid && known(observation.sample.headroom))
+	{
+		const auto allocations = saturatingAdd(observation.pendingBytes, additionalBytes);
+		const auto projected = saturatingAdd(allocations, observation.reserveBytes);
+		requiredWouldExceedHeadroom = requiredAllocation && additionalBytes
+			&& allocations >= *observation.sample.headroom.bytes;
+		if(projected > *observation.sample.headroom.bytes)
+			deficit = projected - *observation.sample.headroom.bytes;
+	}
+	if(!deficit && !observation.pressureWarning)
+		return 0;
+	return owner.reclaim(deficit, observation.warningEpoch, observation.systemWarningEpoch,
+		clock(), requiredWouldExceedHeadroom);
 }

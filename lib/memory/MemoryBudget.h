@@ -65,6 +65,34 @@ struct DLL_LINKAGE ProcessMemoryObservation
 	uint64_t systemWarningEpoch = 0;
 };
 
+/// Invoked synchronously by its owner at a thread and lifetime boundary safe for that cache.
+class DLL_LINKAGE MemoryReclaimer final
+{
+public:
+	using Callback = std::function<uint64_t(uint64_t)>;
+	explicit MemoryReclaimer(Callback callback, std::chrono::milliseconds minimumInterval = {},
+		std::chrono::milliseconds lowYieldInterval = {});
+	/// Publishing rebuildable data or releasing a pin permits another empty scan.
+	void notifyReclaimableChange();
+
+private:
+	friend class MemoryBudget;
+	uint64_t reclaim(uint64_t requestedBytes, uint64_t warningEpoch, uint64_t systemWarningEpoch,
+		std::chrono::steady_clock::time_point now, bool requiredWouldExceedHeadroom);
+	Callback callback;
+	const std::chrono::milliseconds minimumInterval;
+	const std::chrono::milliseconds lowYieldInterval;
+	std::mutex mutex;
+	std::optional<std::chrono::steady_clock::time_point> nextRoutineScan;
+	uint64_t generation = 0;
+	uint64_t emptyGeneration = 0;
+	uint64_t emptyWarningEpoch = 0;
+	uint64_t handledWarningEpoch = 0;
+	uint64_t attemptedSystemWarningEpoch = 0;
+	bool empty = false;
+	bool active = false;
+};
+
 /// Process-local admission evidence; reservations do not guarantee OS allocation success.
 class DLL_LINKAGE MemoryBudget final
 {
@@ -108,6 +136,11 @@ public:
 	void notifyPressureWarning(bool fromOperatingSystem = false);
 	/// Acknowledging an older warning must not clear a new notification.
 	void acknowledgePressureWarning(uint64_t warningEpoch);
+	/// Runs outside budget/reclaimer locks. The caller must hold any required owner lock
+	/// (e.g. renderer interfaceMutex); callbacks must not acquire locks in reverse order.
+	/// Zero requested bytes denotes a warning with unknown headroom.
+	/// Only required allocations nearing the raw headroom can bypass the routine scan interval.
+	uint64_t reclaim(MemoryReclaimer & owner, uint64_t additionalBytes = 0, bool requiredAllocation = true);
 
 private:
 	Provider provider;
