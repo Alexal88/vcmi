@@ -419,32 +419,28 @@ int main(int argc, char * argv[])
 
 		const auto & cleanupEngine = [&logConfigurator]()
 		{
-			if(settings["session"]["headless"].Bool() && GAME->server().client)
-				GAME->server().endGameplay();
+			const bool headless = settings["session"]["headless"].Bool();
+			{
+				// Teardown may temporarily release this mutex while client work drains.
+				std::unique_lock<std::mutex> interfaceLock;
+				if(ENGINE)
+					interfaceLock = std::unique_lock<std::mutex>(ENGINE->interfaceMutex);
 
-			if(ENGINE)
-			{
-				//aquire interfaceMutex to prevent undefined behavior on vstd::makeUnlockGuard(ENGINE->interfaceMutex)
-				std::scoped_lock interfaceLock(ENGINE->interfaceMutex);
-				GAME->server().endNetwork();
-			}
-			else
-			{
-				GAME->server().endNetwork();
-			}
-
-			if(!settings["session"]["headless"].Bool())
-			{
-				if(GAME->server().client)
+				if(headless && GAME->server().client)
 					GAME->server().endGameplay();
-
-				if (ENGINE)
-					ENGINE->windows().clear();
+				GAME->server().endNetwork();
+				if(!headless)
+				{
+					if(GAME->server().client)
+						GAME->server().endGameplay();
+					if(ENGINE)
+						ENGINE->windows().clear();
+				}
 			}
 
 			GAME.reset();
 
-			if(!settings["session"]["headless"].Bool())
+			if(!headless)
 			{
 				CMessage::dispose();
 				delete graphics;

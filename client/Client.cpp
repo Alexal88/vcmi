@@ -39,6 +39,7 @@
 #include "../lib/mapObjects/army/CArmedInstance.h"
 #include "../lib/mapping/CMapService.h"
 #include "../lib/memory/MemoryBudget.h"
+#include "../lib/networkPacks/PacksForServer.h"
 #include "../lib/pathfinder/CGPathNode.h"
 #include "../lib/serializer/GameConnection.h"
 
@@ -102,6 +103,7 @@ const CClient::GameCb * CClient::game() const
 
 void CClient::newGame(std::shared_ptr<CGameState> initializedGameState)
 {
+	gameplayFinishing = false;
 	GAME->server().th->update();
 	assert(initializedGameState);
 	gamestate = initializedGameState;
@@ -115,6 +117,7 @@ void CClient::newGame(std::shared_ptr<CGameState> initializedGameState)
 
 void CClient::loadGame(std::shared_ptr<CGameState> initializedGameState)
 {
+	gameplayFinishing = false;
 	logNetwork->info("Loading procedure started!");
 
 	logNetwork->info("Game state was transferred over network, loading.");
@@ -145,6 +148,7 @@ void CClient::endNetwork()
 
 void CClient::finishGameplay()
 {
+	gameplayFinishing = true;
 	waitingRequest.requestTermination();
 
 	//suggest interfaces to finish their stuff (AI should interrupt any bg working threads)
@@ -503,6 +507,9 @@ std::optional<BattleAction> CClient::makeSurrenderRetreatDecision(PlayerColor pl
 
 int CClient::sendRequest(const CPackForServer & request, PlayerColor player, bool waitTillRealize)
 {
+	if (gameplayFinishing)
+		return 0;
+
 	if(observerMode)
 	{
 		logNetwork->trace("Dropped request \"%s\" - a replay is in progress", typeid(request).name());
@@ -512,18 +519,27 @@ int CClient::sendRequest(const CPackForServer & request, PlayerColor player, boo
 	ui32 requestID = requestCounter++;
 	logNetwork->trace("Sending a request \"%s\". It'll have an ID=%d.", typeid(request).name(), requestID);
 
-	waitingRequest.pushBack(requestID);
+	if (!waitingRequest.pushBack(requestID))
+		return 0;
 	request.requestID = requestID;
 	request.player = player;
-	GAME->server().sendGamePack(request);
-	if(vstd::contains(playerint, player))
+	if (!gameplayFinishing)
+		GAME->server().sendGamePack(request);
+	if (!gameplayFinishing && vstd::contains(playerint, player))
 		playerint[player]->requestSent(&request, requestID);
 
 	if(waitTillRealize)
 	{
 		logGlobal->trace("We'll wait till request %d is answered.\n", requestID);
 		auto gsUnlocker = vstd::makeUnlockSharedGuard(CGameState::mutex);
-		waitingRequest.waitWhileContains(requestID);
+		try
+		{
+			waitingRequest.waitWhileContains(requestID);
+		}
+		catch (const TerminationRequestedException &)
+		{
+			return 0;
+		}
 	}
 
 	return requestID;
