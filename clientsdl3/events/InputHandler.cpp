@@ -30,6 +30,7 @@
 
 #include "lib/AsyncRunner.h"
 #include "lib/CConfigHandler.h"
+#include "lib/memory/MemoryBudget.h"
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_render.h>
@@ -305,6 +306,11 @@ bool InputHandler::ignoreEventsUntilInput()
 
 void InputHandler::preprocessEvent(const SDL_Event & ev)
 {
+	if(ev.type == SDL_EVENT_LOW_MEMORY)
+	{
+		MemoryBudget::instance().notifyPressureWarning(true);
+		return;
+	}
 	if(ev.type == SDL_EVENT_QUIT)
 	{
 		std::scoped_lock interfaceLock(ENGINE->interfaceMutex);
