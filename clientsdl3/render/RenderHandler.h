@@ -10,6 +10,7 @@
 #pragma once
 
 #include "MemoryBudgetedCache.h"
+#include "lib/memory/MemoryBudget.h"
 #include "render/IRenderHandler.h"
 #include "render/CDefFile.h"
 
