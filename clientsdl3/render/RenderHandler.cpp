@@ -52,7 +52,7 @@
 #include <tbb/parallel_for.h>
 
 std::atomic<uint32_t> RenderHandler::placeholderDraws{0};
-
+std::atomic<uint32_t> RenderHandler::memoryDeferredDraws{0};
 
 /// Cache budget in bytes: the configured size in MiB, or a sixteenth of system RAM
 static size_t assetCacheBudget()
@@ -69,9 +69,15 @@ void RenderHandler::notifyPlaceholderDrawn()
 	++placeholderDraws;
 }
 
-uint32_t RenderHandler::getPlaceholderDrawCount() const
+void RenderHandler::notifyMemoryDeferredDrawn()
 {
-	return placeholderDraws;
+	++placeholderDraws;
+	++memoryDeferredDraws;
+}
+
+PlaceholderDrawCounts RenderHandler::getPlaceholderDrawCount() const
+{
+	return {placeholderDraws.load(), memoryDeferredDraws.load()};
 }
 
 void RenderHandler::reclaimEvictedAssets()

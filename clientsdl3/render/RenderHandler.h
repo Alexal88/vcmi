@@ -24,7 +24,9 @@ class HdImageLoader;
 class RenderHandler final : public IRenderHandler
 {
 	/// Bumped on every draw that had to use a stand-in for an unfinished upscale
+	/// Counts stand-ins required for image upscaling and low-memory admission.
 	static std::atomic<uint32_t> placeholderDraws;
+	static std::atomic<uint32_t> memoryDeferredDraws;
 
 	using AnimationLayoutMap = std::map<size_t, std::vector<ImageLocator>>;
 
@@ -74,10 +76,10 @@ class RenderHandler final : public IRenderHandler
 	int getScalingFactor() const;
 
 public:
-	/// Records that a draw used a stand-in for an image that is still being upscaled
 	static void notifyPlaceholderDrawn();
+	static void notifyMemoryDeferredDrawn();
+	PlaceholderDrawCounts getPlaceholderDrawCount() const override;
 
-	uint32_t getPlaceholderDrawCount() const override;
 	void reclaimEvictedAssets() override;
 
 	RenderHandler();
