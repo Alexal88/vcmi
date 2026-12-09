@@ -163,8 +163,7 @@ void SDLImageShared::dropTexture() const
 {
 	// destroying the renderer already destroyed everything it owned, so a stale
 	// generation means the pointer must be dropped rather than freed
-	if(texture && textureGeneration == GpuResources::get().generation())
-		GpuResources::get().destroyTextureDeferred(texture);
+	GpuResources::get().destroyTextureDeferred(texture, textureGeneration);
 
 	texture = nullptr;
 }
@@ -193,7 +192,7 @@ SDL_Texture * SDLImageShared::getTexture(SDL_Palette * palette) const
 	if(effectivePalette)
 		SDL_SetSurfacePalette(surf, palette);
 
-	texture = SDL_CreateTextureFromSurface(renderer, surf);
+	texture = GpuResources::get().registerTexture(SDL_CreateTextureFromSurface(renderer, surf));
 
 	if(CSDL_Ext::getPalette(surf))
 		SDL_SetSurfacePalette(surf, originalPalette);
