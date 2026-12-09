@@ -15,6 +15,7 @@
 #include "SDLImage.h"
 #include "ScalableImage.h"
 #include "FontChain.h"
+#include "GpuResources.h"
 
 #include "GameEngine.h"
 
@@ -86,6 +87,16 @@ RenderHandler::RenderHandler()
 	const size_t budget = assetCacheBudget();
 
 	retainedAssets.setBudget(budget);
+
+#ifdef VCMI_IOS
+	if(const auto limit = MemoryBudget::instance().observe().calibratedLimitBytes)
+	{
+		// The labels in an active window use a small fraction of process RAM.
+		// Leave room for battle/map art on devices with a measured process limit.
+		const auto textBudget = std::min<uint64_t>(limit / 100, 6u * 1024 * 1024);
+		GpuResources::get().textCache().setByteLimit(static_cast<size_t>(textBudget));
+	}
+#endif
 
 	logGlobal->info("Asset cache budget: %d MiB", static_cast<int>(budget / 1024 / 1024));
 }
