@@ -173,7 +173,8 @@ public:
 	void onMapTilesChanged(std::optional<FowTilesType> positions);
 
 	/// Called by PlayerInterface when hero starts movement
-	void onHeroMovementStarted(const CGHeroInstance * hero);
+	void onHeroMovementStarted(bool refreshSelection);
+	void onHeroMovementStep(const CGHeroInstance * hero);
 
 	/// Called by PlayerInterface when hero state changed and hero list must be updated
 	void onHeroChanged(const CGHeroInstance * hero, bool updateActiveState = true);

@@ -102,13 +102,19 @@ void AdventureMapInterface::onAudioPaused()
 	mapAudio->onAudioPaused();
 }
 
-void AdventureMapInterface::onHeroMovementStarted(const CGHeroInstance * hero)
+void AdventureMapInterface::onHeroMovementStarted(bool refreshSelection)
 {
 	if (shortcuts->optionMapViewActive())
 	{
 		widget->getInfoBar()->popAll();
-		widget->getInfoBar()->showSelection();
+		if(refreshSelection || widget->getInfoBar()->showingComponents())
+			widget->getInfoBar()->showSelection();
 	}
+}
+
+void AdventureMapInterface::onHeroMovementStep(const CGHeroInstance * hero)
+{
+	widget->getHeroList()->updateVisibleMovement(hero);
 }
 
 void AdventureMapInterface::onHeroChanged(const CGHeroInstance *h, bool updateActiveState)
