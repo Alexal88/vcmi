@@ -91,4 +91,24 @@ TEST(Nullkiller2_Pathfinding_AIPathNodePool, resetsTilesByGeneration)
 	EXPECT_EQ(pool.get(int3(1, 1, 0)).front(), current);
 }
 
+TEST(Nullkiller2_Pathfinding_AIPathNodePool, releasesRetainedNodesAndCanAllocateTheNextTurn)
+{
+	AIPathNodePool pool(int3(64, 1, 1), 2);
+	pool.beginGeneration();
+	for(int x = 0; x < 64; ++x)
+		ASSERT_NE(pool.allocate(int3(x, 0, 0)), nullptr);
+	const auto generation = pool.getGeneration();
+	EXPECT_GE(pool.retainedNodeBytes(), 64 * sizeof(NK2AI::AIPathNode));
+
+	EXPECT_FALSE(pool.releaseTurnNodes());
+	EXPECT_EQ(pool.retainedNodeBytes(), 0);
+	EXPECT_NE(pool.getGeneration(), generation);
+	const int3 tile(10, 0, 0);
+	EXPECT_TRUE(pool.get(tile).empty());
+	const auto firstOrder = pool.nextStorageOrder(tile);
+	pool.beginGeneration();
+	const auto * next = pool.allocate(tile);
+	ASSERT_NE(next, nullptr);
+	EXPECT_EQ(next->storageOrder, firstOrder);
+}
 }
