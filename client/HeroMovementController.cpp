@@ -59,6 +59,7 @@ void HeroMovementController::onPlayerTurnStarted()
 	assert(stoppingMovement == false);
 	duringMovement = false;
 	currentlyMovingHero = nullptr;
+	movementInfoInitialized = false;
 }
 
 void HeroMovementController::onBattleStarted()
@@ -180,7 +181,21 @@ void HeroMovementController::onTryMoveHero(const CGHeroInstance * hero, const Tr
 		hero->convertToVisitablePos(details.end)
 	};
 	adventureInt->onMapTilesChanged(changedTiles);
-	adventureInt->onHeroMovementStarted(hero);
+	bool deferStepUi = false;
+#ifdef VCMI_IOS
+	// Refresh the movement bar on ordinary steps and rebuild the full panel at the end of the route.
+	if(duringMovement && currentlyMovingHero == hero && GAME->interface()->localState->getCurrentHero() == hero
+		&& details.result == TryMoveHero::SUCCESS && !details.attackedFrom.isValid()
+		&& details.start != details.end && details.start.areNeighbours(details.end))
+	{
+		const auto destination = hero->convertToVisitablePos(details.end);
+		// Keep full updates for any guarded destination, including a guard at the map origin.
+		const auto callback = GAME->interface()->cb;
+		deferStepUi = callback->isVisible(destination) && !callback->guardingCreaturePosition(destination).isValid();
+	}
+#endif
+	adventureInt->onHeroMovementStarted(!deferStepUi || !movementInfoInitialized);
+	movementInfoInitialized = deferStepUi;
 
 	updatePath(hero, details);
 
@@ -196,7 +211,10 @@ void HeroMovementController::onTryMoveHero(const CGHeroInstance * hero, const Tr
 	GAME->map().waitForOngoingAnimations();
 
 	//move finished
-	adventureInt->onHeroChanged(hero, false);
+	if(deferStepUi && duringMovement && currentlyMovingHero == hero && GAME->interface()->localState->getCurrentHero() == hero)
+		adventureInt->onHeroMovementStep(hero);
+	else
+		adventureInt->onHeroChanged(hero, false);
 
 	// Hero attacked creature, set direction to face it.
 	if(directlyAttackingCreature)
@@ -279,6 +297,7 @@ void HeroMovementController::endMove(const CGHeroInstance * hero)
 	duringMovement = false;
 	stoppingMovement = false;
 	currentlyMovingHero = nullptr;
+	movementInfoInitialized = false;
 	stopMovementSound();
 	adventureInt->onHeroChanged(hero);
 	ENGINE->cursor().show();
@@ -362,6 +381,7 @@ void HeroMovementController::requestMovementStart(const CGHeroInstance * h, cons
 	duringMovement = true;
 	currentlyMovingHero = h;
 	adventureInt->onHeroChanged(h);
+	movementInfoInitialized = false;
 
 	ENGINE->cursor().hide();
 	sendMovementRequest(h, path);
