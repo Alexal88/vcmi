@@ -45,8 +45,10 @@ public:
 	~BasicMapView() override;
 
 	void tick(uint32_t msPassed) override;
+	void activate() override;
 	void show(Canvas & to) override;
 	void showAll(Canvas & to) override;
+	void suspendGraphicsForBattle();
 };
 
 /// Main class that represents visible section of adventure map
@@ -65,6 +67,7 @@ class MapView : public BasicMapView
 
 	void postSwipe(uint32_t msPassed);
 	void updateViewMotion(bool drawingMap);
+	void resumeMapGraphicsOnReturn();
 
 public:
 	void tick(uint32_t msPassed) override;

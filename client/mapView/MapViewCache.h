@@ -76,6 +76,8 @@ class MapViewCache
 
 	/// Size the cache canvas was created for - at native tile size it follows the zoom level
 	Point cachedCanvasDimensions;
+	Point cachedTransitionDimensions;
+	int cachedCanvasScaling = 0;
 
 	/// Set by update(), cleared by render(). Lets a caller that already filled the cache
 	/// this frame skip doing it again, which would re-checksum every visible tile.
@@ -92,6 +94,8 @@ class MapViewCache
 	MapMotionRaster motionRaster;
 	const bool motionRasterEnabled;
 	bool motionRasterAvailable = false;
+	bool suspendedForBattle = false;
+	bool hasPublishedMapFrame = false;
 
 	/// Canvas of the given logical size, drawing onto a GPU render target when this view
 	/// uses the GPU layer and onto a plain surface otherwise
@@ -100,6 +104,8 @@ class MapViewCache
 	/// Allocates the canvases on first use. Deferred out of the constructor because that
 	/// runs on the network thread, where creating a texture would steal the GL context
 	void ensureCanvases();
+	void ensureTransitionCanvas();
+	bool isBackdropInvalidated() const;
 	void invalidateRasterQuality();
 
 	std::shared_ptr<CAnimation> iconsStorage;
@@ -132,6 +138,11 @@ public:
 	bool isUpdatedThisFrame() const;
 
 	void update(const std::shared_ptr<IMapRendererContext> & context);
+
+	/// Drops rebuildable map-view resources while the battle view covers the map.
+	void suspendForBattle(bool preserveTransitionSnapshot);
+	void resumeFromBattle(bool transitionActive);
+	bool isSuspendedForBattle() const { return suspendedForBattle; }
 
 	/// Enables temporary native-resolution tile raster while the visible adventure hero moves.
 	void setViewMotion(bool activeFrame, bool animationMoving, bool holdBetweenSteps);

@@ -1026,6 +1026,12 @@ Rect AdventureMapInterface::terrainAreaPixels() const
 	return widget->getMapView()->pos;
 }
 
+void AdventureMapInterface::suspendMapGraphicsForBattle()
+{
+	assert(ENGINE->amIGuiThread());
+	widget->getMapView()->suspendGraphicsForBattle();
+}
+
 void AdventureMapInterface::hotkeyExitWorldView()
 {
 	setState(EAdventureState::MAKING_TURN);
