@@ -13,6 +13,8 @@
 #include "BattleActionsController.h"
 #include "BattleEffectsController.h"
 #include "BattleInterface.h"
+#include "BattleMotionRaster.h"
+#include "BattleOverlayLogVisualizer.h"
 #include "BattleHero.h"
 #include "BattleObstacleController.h"
 #include "BattleProjectileController.h"
@@ -36,6 +38,7 @@
 #include "../../lib/texts/CGeneralTextHandler.h"
 #include "../gui/EventDispatcher.h"
 #include "../gui/WindowHandler.h"
+#include "../ios/MotionRasterProfile.h"
 #include "../windows/CCreatureWindow.h"
 #include "../windows/InfoWindows.h"
 #include "events/InputHandler.h"
@@ -53,6 +56,18 @@
 #include "../../lib/spells/ISpellMechanics.h"
 #include "../../lib/spells/Problem.h"
 #include "../../lib/spells/CSpell.h"
+
+namespace
+{
+Canvas createMotionRasterCanvas(const Point & size)
+{
+#ifdef VCMI_SDL3
+	if (ENGINE->screenHandler().isGpuRenderingEnabled())
+		return ENGINE->screenHandler().createNativeOffscreenCanvas(size);
+#endif
+	return Canvas(size, CanvasScalingPolicy::IGNORE);
+}
+}
 
 namespace HexMasks
 {
@@ -144,7 +159,8 @@ static const std::map<int, int> hexEdgeMaskToFrameIndex =
 };
 
 BattleFieldController::BattleFieldController(BattleInterface & owner):
-	owner(owner)
+	owner(owner),
+	motionRasterEnabled(usesCalibratedMotionRaster())
 {
 	OBJECT_CONSTRUCTION;
 
@@ -575,12 +591,42 @@ void BattleFieldController::renderBattlefield(Canvas & canvas)
 	renderPos.x += shakeOffset.x;
 	renderPos.y += shakeOffset.y;
 	Canvas clippedCanvas(canvas, renderPos);
+	const bool gpu = clippedCanvas.isRenderTarget();
+	if(motionCanvasOnGpu != gpu)
+	{
+		motionCanvas.reset();
+		motionCanvasOnGpu = gpu;
+		motionRasterAvailable = true;
+	}
+	const bool activeFrame = ENGINE->amIGuiThread() && isActive()
+		&& ENGINE->windows().isTopWindow(owner.windowObject);
+	bool native = BattleMotionRaster::useNative(motionRasterEnabled && motionRasterAvailable, activeFrame,
+		owner.hasAnimations(), clippedCanvas.getScalingFactor());
+	if (native && (!motionCanvas || motionCanvas->getRenderArea().dimensions() != pos.dimensions()))
+	{
+		auto candidate = std::make_unique<Canvas>(createMotionRasterCanvas(pos.dimensions()));
+		if (!canUseBattleMotionRaster(motionRasterEnabled, gpu, candidate->isRenderTarget()))
+		{
+			motionCanvas.reset();
+			motionRasterAvailable = false;
+			native = false;
+		}
+		else
+			motionCanvas = std::move(candidate);
+	}
 
-	showBackground(clippedCanvas);
-
-	BattleRenderer renderer(owner);
-
-	renderer.execute(clippedCanvas);
+	auto renderBackgroundAndObjects = [&](Canvas & target)
+	{
+		showBackground(target);
+		BattleRenderer renderer(owner);
+		renderer.execute(target, !native);
+	};
+	BattleMotionRaster::paint(clippedCanvas, native ? motionCanvas.get() : nullptr, pos.dimensions(), renderBackgroundAndObjects);
+	if (native)
+	{
+		BattleOverlayLogVisualizer overlay(clippedCanvas, owner);
+		logVisual->visualize(overlay);
+	}
 
 	owner.projectilesController->render(clippedCanvas);
 }
@@ -651,7 +697,7 @@ void BattleFieldController::showBackgroundImageWithHexes(Canvas & canvas)
 	if(backgroundNeedsRebuild || backgroundOnGpu != usesGpuLayer())
 		rebuildBackgroundWithHexes();
 
-	canvas.draw(*backgroundWithHexes, Point(0, 0));
+	BattleMotionRaster::drawBackground(canvas, *backgroundWithHexes, Point(background->width(), background->height()));
 }
 
 void BattleFieldController::redrawBackgroundWithHexes()
@@ -672,41 +718,41 @@ void BattleFieldController::rebuildBackgroundWithHexes()
 	else
 		availableHexes.clear();
 
-	// prepare background graphic with hexes and shaded hexes
-	backgroundWithHexes->draw(background, Point(0,0));
-	owner.obstacleController->showAbsoluteObstacles(*backgroundWithHexes);
-	if(owner.siegeController)
-		owner.siegeController->showAbsoluteObstacles(*backgroundWithHexes);
-
-	// show shaded hexes for active's stack valid movement and the hexes that it can attack
+	std::vector<int> shadedHexes;
 	if(activeStack && settings["battle"]["stackRange"].Bool())
 	{
 		auto occupiableHexes = owner.getBattle()->battleGetOccupiableHexes(availableHexes, activeStack);
 		for(si16 hex = 0; hex < GameConstants::BFIELD_SIZE; hex++)
-		{
-			//shade occupiable and attackable hexes
 			if (occupiableHexes.contains(hex) ||
 				(owner.getBattle()->battleCanAttackUnit(activeStack, owner.getBattle()->battleGetStackByPos(hex, true)) &&
 					owner.getBattle()->battleCanAttackHex(availableHexes, activeStack, hex)) ||
 				(owner.getBattle()->battleGetStackByPos(hex, true) &&
 					owner.getBattle()->battleCanShoot(activeStack, hex)))
-				showHighlightedHex(*backgroundWithHexes, cellShade, hex, false);
-		}
+				shadedHexes.push_back(hex);
 	}
 
-	// draw cell borders
-	if(settings["battle"]["cellBorders"].Bool())
+	auto renderBackground = [&](Canvas & target)
 	{
-		for(int i=0; i<GameConstants::BFIELD_SIZE; ++i)
-		{
-			if(i % GameConstants::BFIELD_WIDTH == 0)
-				continue;
-			if(i % GameConstants::BFIELD_WIDTH == GameConstants::BFIELD_WIDTH - 1)
-				continue;
+		target.draw(background, Point(0, 0));
+		owner.obstacleController->showAbsoluteObstacles(target);
+		if(owner.siegeController)
+			owner.siegeController->showAbsoluteObstacles(target);
 
-			backgroundWithHexes->draw(cellBorder, hexPositionLocal(i).topLeft());
+		for (const int hex : shadedHexes)
+			showHighlightedHex(target, cellShade, hex, false);
+
+		if(settings["battle"]["cellBorders"].Bool())
+		{
+			for(int i = 0; i < GameConstants::BFIELD_SIZE; ++i)
+			{
+				if(i % GameConstants::BFIELD_WIDTH == 0 || i % GameConstants::BFIELD_WIDTH == GameConstants::BFIELD_WIDTH - 1)
+					continue;
+				target.draw(cellBorder, hexPositionLocal(i).topLeft());
+			}
 		}
-	}
+	};
+
+	renderBackground(*backgroundWithHexes);
 }
 
 void BattleFieldController::showHighlightedHex(Canvas & canvas, std::shared_ptr<IImage> highlight, const BattleHex & hex, bool darkBorder)
