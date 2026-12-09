@@ -675,13 +675,80 @@ ScalableImageInstance::ScalableImageInstance(const std::shared_ptr<ScalableImage
 
 void ScalableImageInstance::scaleTo(const Point & size, EScalingAlgorithm algorithm)
 {
-	scaledImage = nullptr;
+	rebuildScaledImage(size, algorithm);
+}
 
-	auto newScaledImage = ENGINE->renderHandler().createImage(dimensions(), CanvasScalingPolicy::AUTO);
+void ScalableImageInstance::rebuildScaledImage(const Point & size, EScalingAlgorithm algorithm) const
+{
+	if(size.x <= 0 || size.y <= 0)
+		throw std::runtime_error("invalid scaling dimensions!");
+	if(rebuildingScaledImage)
+		return;
+	pendingRescale = PendingRescale{size, algorithm, std::chrono::steady_clock::now() + std::chrono::milliseconds(250)};
+	rebuildingScaledImage = true;
+	vstd::ScopeGuard rebuildingGuard([this]
+	{
+		rebuildingScaledImage = false;
+		if(pendingRescale)
+			pendingRescale->retryAt = std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+	});
+	auto & renderer = ENGINE->renderHandler();
+	Point sourceSize = image->dimensions();
+	if(sourceSize.x <= 0 || sourceSize.y <= 0)
+		sourceSize = size;
+	auto replacement = renderer.createImage(sourceSize, CanvasScalingPolicy::AUTO);
+	const auto before = renderer.getPlaceholderDrawCount().total;
+	replacement->getCanvas().draw(*this, Point(0, 0));
+	const bool complete = renderer.getPlaceholderDrawCount().total == before;
+	replacement->scaleTo(size, algorithm);
+	if(complete || !scaledImage || scaledImage->dimensions() != size)
+		scaledImage = std::move(replacement);
+	if(complete)
+		pendingRescale.reset();
+}
 
-	newScaledImage->getCanvas().draw(*this, Point(0, 0));
-	newScaledImage->scaleTo(size, algorithm);
-	scaledImage = newScaledImage;
+void ScalableImageInstance::retryScaledImage() const
+{
+	const auto now = std::chrono::steady_clock::now();
+	if(rebuildingScaledImage || !pendingRescale || now < pendingRescale->retryAt)
+		return;
+	const auto request = *pendingRescale;
+	pendingRescale->retryAt = now + std::chrono::milliseconds(250);
+	const auto pixels = [](const Point & size)
+	{
+		return static_cast<uint64_t>(std::max(0, size.x)) * std::max(0, size.y);
+	};
+	const uint64_t maximum = std::numeric_limits<uint64_t>::max();
+	const uint64_t sourcePixels = pixels(image->dimensions());
+	const uint64_t targetPixels = pixels(request.size);
+	const uint64_t total = targetPixels > maximum - sourcePixels ? maximum : sourcePixels + targetPixels;
+	const uint64_t factor = std::max(1, ENGINE->screenHandler().getScalingFactor());
+	const uint64_t scaleSquared = factor * factor;
+	const uint64_t perPixel = scaleSquared > maximum / 16 ? maximum : scaleSquared * 16;
+	const uint64_t peak = total > maximum / perPixel ? maximum : total * perPixel;
+	auto reservation = MemoryBudget::instance().tryReserve(peak);
+#if defined(VCMI_IOS)
+	const bool denied = reservation.admission() != MemoryAdmission::Granted;
+#else
+	const bool denied = reservation.admission() == MemoryAdmission::Denied;
+#endif
+	if(denied)
+	{
+		MemoryBudget::instance().notifyPressureWarning();
+		return;
+	}
+	try
+	{
+		rebuildScaledImage(request.size, request.algorithm);
+	}
+	catch(const MemoryAllocationDeferred &)
+	{
+		MemoryBudget::instance().notifyPressureWarning();
+	}
+	catch(const std::bad_alloc &)
+	{
+		MemoryBudget::instance().notifyPressureWarning();
+	}
 }
 
 void ScalableImageInstance::exportBitmap(const boost::filesystem::path & path) const
@@ -701,7 +768,7 @@ Rect ScalableImageInstance::contentRect() const
 
 Point ScalableImageInstance::dimensions() const
 {
-	if (scaledImage)
+	if (!rebuildingScaledImage && scaledImage)
 		return scaledImage->dimensions();
 	return image->dimensions();
 }
@@ -713,10 +780,14 @@ void ScalableImageInstance::setAlpha(uint8_t value)
 
 void ScalableImageInstance::draw(SDL_Surface * where, const Point & pos, const Rect * src, int scalingFactor) const
 {
-	if (scaledImage)
+	if(!rebuildingScaledImage)
+		retryScaledImage();
+	if (!rebuildingScaledImage && scaledImage)
 		scaledImage->draw(where, pos, src, scalingFactor);
 	else
 		image->draw(where, pos, src, parameters, scalingFactor);
+	if(!rebuildingScaledImage && pendingRescale)
+		RenderHandler::notifyMemoryDeferredDrawn();
 }
 
 bool ScalableImageInstance::drawTexture(SDL_Renderer * renderer, const Point & pos, const Rect * src, int scalingFactor) const

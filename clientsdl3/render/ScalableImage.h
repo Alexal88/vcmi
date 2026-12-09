@@ -15,6 +15,7 @@
 #include "render/Colors.h"
 
 #include "lib/Color.h"
+#include "lib/Point.h"
 
 struct SDL_Palette;
 
@@ -142,7 +143,17 @@ class ScalableImageInstance final : public IImage
 	friend class ScalableImageShared;
 
 	std::shared_ptr<ScalableImageShared> image;
-	std::shared_ptr<CanvasImage> scaledImage;
+	mutable std::shared_ptr<CanvasImage> scaledImage;
+	struct PendingRescale
+	{
+		Point size;
+		EScalingAlgorithm algorithm;
+		std::chrono::steady_clock::time_point retryAt;
+	};
+	mutable std::optional<PendingRescale> pendingRescale;
+	mutable bool rebuildingScaledImage = false;
+	void rebuildScaledImage(const Point & size, EScalingAlgorithm algorithm) const;
+	void retryScaledImage() const;
 
 	ScalableImageParameters parameters;
 	EImageBlitMode blitMode;
