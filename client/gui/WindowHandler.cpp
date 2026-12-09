@@ -18,6 +18,7 @@
 #include "render/Canvas.h"
 #include "render/IScreenHandler.h"
 #include "render/Colors.h"
+#include "../../lib/ScopeGuard.h"
 
 void WindowHandler::popWindow(std::shared_ptr<IShowActivatable> top)
 {
@@ -143,6 +144,8 @@ void WindowHandler::totalRedrawImpl()
 {
 	logGlobal->debug("totalRedraw requested!");
 
+	drawingFullFrame = true;
+	auto resetDrawing = vstd::makeScopeGuard([this]() { drawingFullFrame = false; });
 	Canvas target = ENGINE->screenHandler().getScreenCanvas();
 
 	for(auto & elem : windowsStack)
@@ -156,7 +159,8 @@ void WindowHandler::simpleRedraw()
 {
 	processPendingRedraws();
 
-	if (totalRedrawRequested)
+	const bool fullRedraw = totalRedrawRequested;
+	if (fullRedraw)
 		totalRedrawImpl();
 	else
 		simpleRedrawImpl();

@@ -284,6 +284,8 @@ set(vcmiclientcommon_HEADERS
 
 	mapView/IMapRendererContext.h
 	mapView/IMapRendererObserver.h
+	mapView/MapAmbientAnimationClock.h
+	mapView/MapAnimationCompletion.h
 	mapView/MapRenderer.h
 	mapView/MapRendererContext.h
 	mapView/MapRendererContextState.h
