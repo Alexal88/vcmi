@@ -39,6 +39,7 @@
 #include "../../lib/mapObjects/ObjectTemplate.h"
 #include "../../lib/mapping/CMap.h"
 #include "../../lib/mapping/TerrainTile.h"
+#include "../../lib/memory/MemoryBudget.h"
 #include "../../lib/pathfinder/CGPathNode.h"
 
 struct NeighborTilesInfo
@@ -461,10 +462,12 @@ std::shared_ptr<CAnimation> MapRendererObjects::getAnimation(const AnimationPath
 	auto it = animations.find(key);
 
 	if(it != animations.end())
-		return it->second;
+	{
+		it->second.lastUsed = frameTime;
+		return it->second.asset;
+	}
 
 	auto ret = ENGINE->renderHandler().loadAnimation(filename, mode);
-	animations[key] = ret;
 
 	if(generateMovementGroups)
 	{
@@ -476,6 +479,7 @@ std::shared_ptr<CAnimation> MapRendererObjects::getAnimation(const AnimationPath
 		ret->createFlippedGroup(7, 11);
 		ret->createFlippedGroup(8, 12);
 	}
+	animations.emplace(key, CachedAsset<CAnimation>{ret, frameTime});
 	return ret;
 }
 
@@ -484,10 +488,13 @@ std::shared_ptr<IImage> MapRendererObjects::getImage(const ImagePath & filename)
 	auto it = images.find(filename);
 
 	if(it != images.end())
-		return it->second;
+	{
+		it->second.lastUsed = frameTime;
+		return it->second.asset;
+	}
 
 	auto ret = ENGINE->renderHandler().loadImage(filename, EImageBlitMode::SIMPLE);
-	images[filename] = ret;
+	images.emplace(filename, CachedAsset<IImage>{ret, frameTime});
 
 	return ret;
 }
@@ -658,7 +665,28 @@ void MapRendererObjects::prepareFrame()
 {
 	checksumInfoCache.clear();
 	renderImageCache.clear();
+
+#ifdef VCMI_IOS
+	const auto previousFrame = frameTime;
+	frameTime = Clock::now();
+	if(frameTime < nextAssetTrim)
+		return;
+	nextAssetTrim = frameTime + std::chrono::milliseconds(500);
+
+	const auto memory = MemoryBudget::instance().observe();
+	if(!memory.calibratedLimitBytes)
+		return;
+	const bool underPressure = memory.state == MemorySampleState::Valid
+		&& memory.sample.headroom.bytes && *memory.sample.headroom.bytes <= memory.reserveBytes;
+	const auto keepFor = underPressure ? std::chrono::milliseconds(650) : std::chrono::milliseconds(4000);
+	const auto expiresBefore = std::min(previousFrame, frameTime - keepFor);
+	const auto expired = [expiresBefore](const auto & entry) { return entry.second.lastUsed < expiresBefore; };
+	// The renderer cache can release native frames only after the map drops its idle owners.
+	std::erase_if(animations, expired);
+	std::erase_if(images, expired);
+#endif
 }
+
 
 const MapRendererObjects::ObjectImages & MapRendererObjects::getObjectImages(IMapRendererContext & context, const CGObjectInstance * object)
 {
