@@ -1,0 +1,74 @@
+/*
+ * MemoryBudgetTest.cpp, part of VCMI engine
+ *
+ * Authors: listed in file AUTHORS in main folder
+ *
+ * License: GNU General Public License v2.0 or later
+ * Full text of license available in license.txt file, in main folder
+ */
+#include "StdInc.h"
+
+#include "lib/memory/MemoryBudget.h"
+
+namespace
+{
+using Clock = std::chrono::steady_clock;
+using namespace std::chrono_literals;
+
+class MemoryBudgetTest : public ::testing::Test
+{
+protected:
+	Clock::time_point now{1s};
+	ProcessMemorySample sample{{400, MemorySource::Injected}, {100, MemorySource::Injected}, now};
+	MemoryBudget budget{[this] { return sample; }, [this] { return now; }, 1s, 10};
+};
+
+TEST_F(MemoryBudgetTest, reservationsReleaseAndMoveTheirCharge)
+{
+	{
+		auto first = budget.tryReserve(50);
+		auto second = budget.tryReserve(40);
+		EXPECT_EQ(budget.tryReserve(1).admission(), MemoryAdmission::Denied);
+		first = std::move(second);
+		EXPECT_EQ(budget.observe().pendingBytes, 40);
+		EXPECT_EQ(second.admission(), MemoryAdmission::Denied);
+		auto moved = std::move(first);
+		EXPECT_EQ(budget.observe().pendingBytes, 40);
+	}
+	EXPECT_EQ(budget.observe().pendingBytes, 0);
+	EXPECT_EQ(budget.tryReserve(90).admission(), MemoryAdmission::Granted);
+}
+
+TEST_F(MemoryBudgetTest, calibrationDerivesHeadroomAndPreservesOneEighthReserve)
+{
+	sample.headroom = {};
+	budget.configureCalibratedLimit(800);
+	const auto observation = budget.observe();
+	EXPECT_EQ(observation.sample.headroom.bytes, 400);
+	EXPECT_EQ(observation.sample.headroom.source, MemorySource::DeviceCalibration);
+	EXPECT_EQ(observation.calibratedLimitBytes, 800);
+	EXPECT_EQ(observation.reserveBytes, 100);
+	auto ticket = budget.tryReserve(300);
+	EXPECT_EQ(ticket.admission(), MemoryAdmission::Granted);
+	EXPECT_EQ(budget.tryReserve(1).admission(), MemoryAdmission::Denied);
+	EXPECT_EQ(budget.observe().pendingBytes, 300);
+}
+
+TEST_F(MemoryBudgetTest, calibratedMissingStaleAndFutureSamplesDenyWithoutCharging)
+{
+	budget.configureCalibratedLimit(800);
+	sample.headroom = {};
+	now += 2s;
+	EXPECT_EQ(budget.observe().state, MemorySampleState::Stale);
+	EXPECT_EQ(budget.tryReserve(1).admission(), MemoryAdmission::Denied);
+	sample.sampledAt = now + 1s;
+	EXPECT_EQ(budget.observe().state, MemorySampleState::Unknown);
+	EXPECT_EQ(budget.tryReserve(1).admission(), MemoryAdmission::Denied);
+	sample = {};
+	EXPECT_EQ(budget.observe().state, MemorySampleState::Unknown);
+	EXPECT_FALSE(budget.observe().sample.headroom.bytes);
+	EXPECT_EQ(budget.tryReserve(1).admission(), MemoryAdmission::Denied);
+	EXPECT_EQ(budget.observe().pendingBytes, 0);
+}
+
+}
