@@ -374,16 +374,21 @@ void CLogConsoleTarget::write(const LogRecord & record)
 		return;
 	}
 
-	os_log_t currentLog;
-	static std::unordered_map<std::string, decltype(currentLog)> logs;
-	const auto& domainName = record.domain.getName();
-	auto logIt = logs.find(domainName);
-	if (logIt != logs.end())
-		currentLog = logIt->second;
-	else
+	struct ConsoleLogs
 	{
-		currentLog = os_log_create(iOS_utils::bundleIdentifier(), domainName.c_str());
-		logs.insert({domainName, currentLog});
+		std::mutex mutex;
+		std::unordered_map<std::string, os_log_t> byDomain;
+	};
+	// UIKit can call exit while the local server is still logging its disconnect.
+	static auto & logs = *new ConsoleLogs;
+	os_log_t currentLog;
+	{
+		std::lock_guard lock(logs.mutex);
+		const auto & domainName = record.domain.getName();
+		auto [entry, inserted] = logs.byDomain.try_emplace(domainName);
+		if(inserted)
+			entry->second = os_log_create(iOS_utils::bundleIdentifier(), domainName.c_str());
+		currentLog = entry->second;
 	}
 	os_log_with_type(currentLog, type, "%{public}s", message.c_str());
 #else
