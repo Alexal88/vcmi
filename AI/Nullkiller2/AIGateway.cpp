@@ -911,6 +911,9 @@ void AIGateway::makeTurn()
 		nullkiller->makeTurn();
 		saveOneWayPortalState();
 		const auto timeElapsedMs = timeElapsed(start);
+#ifdef VCMI_IOS
+		nullkiller->releaseTurnWorkspace();
+#endif
 		if(timeElapsedMs > 5000)
 			logAi->warn("PERFORMANCE: NK2 makeTurn took %ld ms", timeElapsedMs);
 		else
