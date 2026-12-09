@@ -24,6 +24,7 @@
 #include "../adventureMap/AdventureMapInterface.h"
 #include "../GameEngine.h"
 #include "../GameInstance.h"
+#include "../gui/WindowHandler.h"
 #include "render/CAnimation.h"
 #include "render/Canvas.h"
 #include "render/Colors.h"
@@ -160,6 +161,16 @@ void MapView::show(Canvas & to)
 {
 	actions->setContext(controller->getContext());
 	BasicMapView::show(to);
+}
+
+void MapView::showAll(Canvas & to)
+{
+	BasicMapView::showAll(to);
+	if(isActive() && adventureInt && ENGINE->windows().isDrawingFullFrame() && ENGINE->windows().isTopWindow(adventureInt))
+	{
+		CanvasClipRectGuard guard(to, pos);
+		controller->afterRender();
+	}
 }
 
 MapView::MapView(const Point & offset, const Point & dimensions)
