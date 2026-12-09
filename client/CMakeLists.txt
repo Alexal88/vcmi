@@ -190,6 +190,7 @@ set(vcmiclientcommon_SRCS
 	ArtifactsUIController.cpp
 	ClientLibraries.cpp
 	GameEngine.cpp
+	MemoryBudgetSetup.cpp
 	GameInstance.cpp
 	Translator.cpp
 	CPlayerInterface.cpp
@@ -423,6 +424,7 @@ set(vcmiclientcommon_HEADERS
 	CMT.h
 	CPlayerInterface.h
 	GameEngine.h
+	MemoryBudgetSetup.h
 	GameEngineUser.h
 	ClientLibraries.h
 	GameInstance.h
