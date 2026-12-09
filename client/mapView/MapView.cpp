@@ -154,17 +154,35 @@ void MapView::tick(uint32_t msPassed)
 	if(settings["adventure"]["smoothDragging"].Bool())
 		postSwipe(msPassed);
 
+	// SDL3 can fill the tile cache in the timer callback before the map is drawn.
+	if(ENGINE->screenHandler().isGpuRenderingEnabled())
+		updateViewMotion(true);
 	BasicMapView::tick(msPassed);
 }
 
+void MapView::updateViewMotion(bool drawingMap)
+{
+		return;
+
+	const bool visible = drawingMap && ENGINE->amIGuiThread() && isActive() && adventureInt
+		&& ENGINE->windows().isTopWindow(adventureInt);
+	const bool manualCamera = actions->dragActive
+		|| (settings["adventure"]["smoothDragging"].Bool() && postSwipeSpeed > postSwipeMinimalSpeed);
+	const bool eligible = visible && !manualCamera;
+	const bool moving = eligible && (controller->hasMovementAnimation() || GAME->interface()->isHeroMoving());
+	const bool enemyTurn = eligible && adventureInt->isEnemyTurn();
+	tilesCache->setViewMotion(eligible, moving, enemyTurn);
+}
 void MapView::show(Canvas & to)
 {
 	actions->setContext(controller->getContext());
+	updateViewMotion(true);
 	BasicMapView::show(to);
 }
 
 void MapView::showAll(Canvas & to)
 {
+	updateViewMotion(ENGINE->windows().isDrawingFullFrame());
 	BasicMapView::showAll(to);
 	if(isActive() && adventureInt && ENGINE->windows().isDrawingFullFrame() && ENGINE->windows().isTopWindow(adventureInt))
 	{

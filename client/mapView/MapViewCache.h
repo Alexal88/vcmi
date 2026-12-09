@@ -13,6 +13,7 @@
 #include "../../lib/Rect.h"
 
 class ObjectInstanceID;
+#include "MapMotionRaster.h"
 
 class IImage;
 class CAnimation;
@@ -79,7 +80,11 @@ class MapViewCache
 	std::unique_ptr<Canvas> terrain;
 	std::unique_ptr<Canvas> terrainTransition;
 	std::unique_ptr<Canvas> intermediate;
+	std::unique_ptr<Canvas> motionIntermediate;
 	std::unique_ptr<MapRenderer> mapRenderer;
+	MapMotionRaster motionRaster;
+	const bool motionRasterEnabled;
+	bool motionRasterAvailable = false;
 
 	/// Canvas of the given logical size, drawing onto a GPU render target when this view
 	/// uses the GPU layer and onto a plain surface otherwise
@@ -88,6 +93,7 @@ class MapViewCache
 	/// Allocates the canvases on first use. Deferred out of the constructor because that
 	/// runs on the network thread, where creating a texture would steal the GL context
 	void ensureCanvases();
+	void invalidateRasterQuality();
 
 	std::shared_ptr<CAnimation> iconsStorage;
 
@@ -119,6 +125,9 @@ public:
 	bool isUpdatedThisFrame() const;
 
 	void update(const std::shared_ptr<IMapRendererContext> & context);
+
+	/// Enables temporary native-resolution tile raster while the visible adventure hero moves.
+	void setViewMotion(bool activeFrame, bool animationMoving, bool holdBetweenSteps);
 
 	/// renders updated terrain cache onto provided canvas
 	void render(const std::shared_ptr<IMapRendererContext> & context, Canvas & target, bool fullRedraw);

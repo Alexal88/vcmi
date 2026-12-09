@@ -145,6 +145,7 @@ protected:
 
 public:
 	AdventureMapInterface();
+	bool isEnemyTurn() const;
 
 	/// Provides access to the shortcut/action registry (callbacks + enabled states)
 	AdventureMapShortcuts & getAdventureShortcuts() const { return *shortcuts; }
