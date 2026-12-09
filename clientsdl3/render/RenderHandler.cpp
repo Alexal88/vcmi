@@ -135,6 +135,8 @@ uint64_t RenderHandler::reclaimProcessMemory(uint64_t requestedBytes, bool inclu
 	};
 	const auto textBytes = GpuResources::get().textCache().reclaimMemory(requestedBytes);
 	uint64_t released = textBytes;
+	if(hdImageLoader && (!requestedBytes || released < requestedBytes))
+		released += hdImageLoader->reclaimMemory(requestedBytes ? requestedBytes - released : 0);
 	if(!requestedBytes || released < requestedBytes)
 	{
 		// Decoded frames own their pixels. Releasing a cache-only DEF does not evict them.
