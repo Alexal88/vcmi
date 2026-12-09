@@ -13,6 +13,7 @@
 #include "../../../lib/CPlayerState.h"
 #include "../../../lib/IGameSettings.h"
 #include "../../../lib/StartInfo.h"
+#include "../../../lib/memory/MemoryBudget.h"
 #include "../../../lib/pathfinder/PathfinderCache.h"
 #include "../../../lib/pathfinder/PathfinderOptions.h"
 #include "../AIGateway.h"
@@ -56,6 +57,7 @@ const char * heroLockReasonName(HeroLockedReason reason)
 }
 
 constexpr size_t MAX_FAILED_PATHS_PER_HERO = 2;
+
 }
 
 // while we play vcmieagles graph can be shared
@@ -609,6 +611,28 @@ HeroLockedReason Nullkiller::getHeroLockedReason(const CGHeroInstance * hero) co
 	const auto found = lockedHeroes.find(hero);
 	return found != lockedHeroes.end() ? found->second : HeroLockedReason::NOT_LOCKED;
 }
+
+#ifdef VCMI_IOS
+void Nullkiller::releaseTurnWorkspace()
+{
+	std::lock_guard lock(aiStateMutex);
+	const auto before = MemoryBudget::instance().observe();
+	// Each AI owns its own dense grids. Keep their reuse within a turn, so earlier
+	// players cannot fill the budget while the current player has nothing to trim.
+	const size_t denseBytesReleased = pathfinderCache->releaseUnusedPaths();
+	const auto afterDense = denseBytesReleased ? MemoryBudget::instance().observe() : before;
+	const size_t nodeBytes = pathfinder->retainedNodeBytes();
+	const bool lowHeadroom = afterDense.state == MemorySampleState::Valid && afterDense.sample.headroom.bytes
+		&& *afterDense.sample.headroom.bytes < afterDense.reserveBytes;
+	const bool release = nodeBytes && (lowHeadroom || afterDense.pressureWarning);
+	if(release)
+	{
+		decomposer->reset();
+		pathfinder->releaseTurnNodes();
+		pathfinderInvalidated = true;
+	}
+}
+#endif
 
 void Nullkiller::makeTurn()
 {
