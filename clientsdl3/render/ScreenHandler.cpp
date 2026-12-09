@@ -992,21 +992,32 @@ void ScreenHandler::clearReleasedLayers()
 
 Canvas ScreenHandler::createOffscreenCanvas(const Point & size) const
 {
+	return createOffscreenCanvasImpl(size, false);
+}
+
+Canvas ScreenHandler::createNativeOffscreenCanvas(const Point & logicalSize) const
+{
+	return createOffscreenCanvasImpl(logicalSize, true);
+}
+
+Canvas ScreenHandler::createOffscreenCanvasImpl(const Point & size, bool ignoreScaling) const
+{
+	const CanvasScalingPolicy scalingPolicy = ignoreScaling ? CanvasScalingPolicy::IGNORE : CanvasScalingPolicy::AUTO;
 	SDL_Renderer * renderer = GpuResources::get().renderer();
 
 	// the software driver rasterizes a render target on the CPU, which is slower than the
 	// surface blitting it would replace - the same reason the layers stay on surfaces there
 	if(!isGpuRenderingEnabled())
-		return Canvas(size, CanvasScalingPolicy::AUTO);
+		return Canvas(size, scalingPolicy);
 
-	const Point pixels = size * getScalingFactor();
+	const Point pixels = size * (scalingPolicy == CanvasScalingPolicy::AUTO ? getScalingFactor() : 1);
 	SDL_Texture * target = GpuResources::get().registerTexture(
 		SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, pixels.x, pixels.y));
 
 	if(!target)
 	{
 		logGlobal->error("Failed to create %dx%d render target: %s - falling back to software", pixels.x, pixels.y, SDL_GetError());
-		return Canvas(size, CanvasScalingPolicy::AUTO);
+		return Canvas(size, scalingPolicy);
 	}
 
 	SDL_SetTextureBlendMode(target, SDL_BLENDMODE_BLEND);
@@ -1020,7 +1031,7 @@ Canvas ScreenHandler::createOffscreenCanvas(const Point & size) const
 	SDL_RenderClear(renderer);
 	SDL_SetRenderTarget(renderer, previousTarget);
 
-	return Canvas::createOwningRenderTarget(target, size, CanvasScalingPolicy::AUTO);
+	return Canvas::createOwningRenderTarget(target, size, scalingPolicy);
 }
 
 int ScreenHandler::maxOffscreenCanvasSize() const

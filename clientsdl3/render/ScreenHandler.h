@@ -113,6 +113,8 @@ class ScreenHandler final : public IScreenHandler
 	/// Creates the layer render targets
 	void initializeLayerTextures(const Point & logicalSize);
 
+	Canvas createOffscreenCanvasImpl(const Point & size, bool ignoreScaling) const;
+
 	/// Clears one layer to its initial state; the bottom layer is opaque, the rest transparent
 	void clearLayer(size_t index);
 
@@ -168,6 +170,7 @@ public:
 	void releaseLayer(GpuRenderLayer layer) final;
 	void clearReleasedLayers() final;
 	Canvas createOffscreenCanvas(const Point & size) const final;
+	Canvas createNativeOffscreenCanvas(const Point & logicalSize) const final;
 	int maxOffscreenCanvasSize() const final;
 	void flushRenderCommands() final;
 	void presentFromCanvas(GpuRenderLayer layer, const Canvas & source, const std::vector<PresentedRegion> & regions) final;
