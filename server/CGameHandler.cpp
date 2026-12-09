@@ -94,6 +94,9 @@
 #include "../lib/serializer/CLoadFile.h"
 #include "../lib/serializer/CMemorySerializer.h"
 #include "../lib/serializer/CSaveFile.h"
+#ifdef VCMI_IOS
+#include "../lib/memory/MemoryBudget.h"
+#endif
 
 #include "../lib/spells/CSpell.h"
 
@@ -1833,13 +1836,45 @@ void CGameHandler::save(const std::string & filename, PlayerColor playerToNotify
 
 	try
 	{
+		const bool beforeVisit = filenameWithoutPath == "BeforeVisitSave";
+		const bool turnAutosave = SavegamePath::isAutosaveName(savePath.getOriginalName());
 		if(!CResourceHandler::get("local")->createResource(savefname))
 			throw std::runtime_error("Failed to create save file " + savefname);
 
 		CMemorySerializer header;
 		gameState().saveHeader(header.oser);
 
-		CMemorySerializer game;
+		std::vector<std::byte> gameBuffer;
+		bool calibratedIOS = false;
+#ifdef VCMI_IOS
+		if(beforeVisit || turnAutosave)
+			calibratedIOS = MemoryBudget::instance().observe().calibratedLimitBytes != 0;
+		MemoryBudget::Reservation bufferReservation;
+		if(beforeVisit && lastBeforeVisitGameBytes)
+		{
+			// This charges the optional initial capacity. A larger save still uses the serializer's normal growth.
+			constexpr size_t maximumHint = 8 * 1024 * 1024;
+			constexpr size_t quantum = 64 * 1024;
+			const auto bytes = std::min(lastBeforeVisitGameBytes, maximumHint);
+			const auto hint = (bytes + quantum - 1) / quantum * quantum;
+			bufferReservation = MemoryBudget::instance().tryReserve(hint);
+			if(bufferReservation.admission() == MemoryAdmission::Granted)
+			{
+				try
+				{
+					gameBuffer.reserve(hint);
+				}
+				catch(const std::bad_alloc &)
+				{
+					bufferReservation = {};
+				}
+			}
+			else
+				bufferReservation = {};
+		}
+#endif
+		const auto compression = CSaveFile::compressionForSave(calibratedIOS, beforeVisit, turnAutosave);
+		CMemorySerializer game(std::move(gameBuffer));
 		gameState().saveGame(game.oser);
 		logGlobal->info("Saving server state");
 		game.oser & *this;
@@ -1852,10 +1887,26 @@ void CGameHandler::save(const std::string & filename, PlayerColor playerToNotify
 
 		CSaveFile save;
 		save.addChunk(SaveFileFormat::CHUNK_METADATA, entry.metadata.toBytes());
-		save.addChunk(SaveFileFormat::CHUNK_HEADER, header.extractBuffer());
-		save.addChunk(SaveFileFormat::CHUNK_GAMESTATE, game.extractBuffer());
+		save.addChunk(SaveFileFormat::CHUNK_HEADER, header.extractBuffer(), compression.header);
+#ifdef VCMI_IOS
+		size_t savedGameBytes = 0;
+#endif
+		{
+			const auto gameBytes = game.extractBuffer();
+#ifdef VCMI_IOS
+			savedGameBytes = gameBytes.size();
+#endif
+			save.addChunk(SaveFileFormat::CHUNK_GAMESTATE, gameBytes, compression.game);
+		}
+#ifdef VCMI_IOS
+		bufferReservation = {};
+#endif
 		const auto saveFile = *CResourceHandler::get("local")->getResourceName(savePath);
 		save.write(saveFile);
+#ifdef VCMI_IOS
+		if(beforeVisit)
+			lastBeforeVisitGameBytes = savedGameBytes;
+#endif
 
 		pruneAutosaves(savePath, autosaveCountLimit);
 		LastScenarios::rememberSave(entry);
