@@ -22,6 +22,7 @@
 #include "render/IFont.h"
 #include "render/IRenderHandler.h"
 #include "render/Graphics.h"
+#include "../ios/MotionRasterProfile.h"
 
 #include "../GameEngine.h"
 #include "render/IScreenHandler.h"
@@ -29,6 +30,18 @@
 
 #include "../../lib/filesystem/PngStripWriter.h"
 #include "../../lib/int3.h"
+
+namespace
+{
+Canvas createMotionRasterCanvas(const Point & size)
+{
+#ifdef VCMI_SDL3
+	if (ENGINE->screenHandler().isGpuRenderingEnabled())
+		return ENGINE->screenHandler().createNativeOffscreenCanvas(size);
+#endif
+	return Canvas(size, CanvasScalingPolicy::IGNORE);
+}
+}
 
 MapViewCache::~MapViewCache()
 {
@@ -41,7 +54,7 @@ MapViewCache::MapViewCache(const std::shared_ptr<MapViewModel> & model, bool use
 	, useGpuLayer(useGpuLayer)
 	, cachedLevel(0)
 	, overlayWasVisible(false)
-	, mapRenderer(new MapRenderer())
+	, motionRasterEnabled(usesCalibratedMotionRaster())
 	, iconsStorage(ENGINE->renderHandler().loadAnimation(AnimationPath::builtin("VwSymbol"), EImageBlitMode::COLORKEY))
 {
 	Point visibleSize = model->getTilesVisibleDimensions();
@@ -80,7 +93,8 @@ void MapViewCache::ensureCanvases()
 	// while the ready-scaled one is measured from the window and stays as it was
 	const bool dimensionsStale = cacheAtNativeSize && cachedCanvasDimensions != cacheDimensions;
 
-	if(terrain && canvasesOnGpu == useGpu && cachedAtNativeSize == cacheAtNativeSize && !dimensionsStale)
+	if(terrain && intermediate && (!motionRasterEnabled || motionIntermediate)
+		&& canvasesOnGpu == useGpu && cachedAtNativeSize == cacheAtNativeSize && !dimensionsStale)
 		return;
 
 	// Must run on the rendering thread: this object is constructed while handling a
@@ -95,10 +109,24 @@ void MapViewCache::ensureCanvases()
 	intermediate = createCanvas(MapViewModel::getNativeTileSize());
 	terrain = createCanvas(cacheDimensions);
 	terrainTransition = createCanvas(model->getPixelsVisibleDimensions());
+	motionIntermediate.reset();
+	motionRasterAvailable = false;
+	if (motionRasterEnabled)
+	{
+		motionIntermediate = std::make_unique<Canvas>(createMotionRasterCanvas(MapViewModel::getNativeTileSize()));
+		motionRasterAvailable = !canvasesOnGpu || motionIntermediate->isRenderTarget();
+	}
 
 	// the new canvases are empty, so nothing cached about the old ones still holds
 	std::fill_n(terrainChecksum.data(), terrainChecksum.num_elements(), TileChecksum{});
 	std::fill_n(tilesUpToDate.data(), tilesUpToDate.num_elements(), false);
+}
+
+void MapViewCache::invalidateRasterQuality()
+{
+	std::fill_n(terrainChecksum.data(), terrainChecksum.num_elements(), TileChecksum{});
+	std::fill_n(tilesUpToDate.data(), tilesUpToDate.num_elements(), false);
+	updatedThisFrame = false;
 }
 
 Canvas MapViewCache::getTile(const int3 & coordinates)
@@ -191,15 +219,8 @@ void MapViewCache::updateTile(const std::shared_ptr<IMapRendererContext> & conte
 
 	const auto placeholdersBefore = ENGINE->renderHandler().getPlaceholderDrawCount();
 
-	if(model->getCacheTileSize() == MapViewModel::getNativeTileSize())
-	{
-		mapRenderer->renderTile(*context, target, coordinates, true);
-	}
-	else
-	{
-		mapRenderer->renderTile(*context, *intermediate, coordinates, true);
-		target.drawScaled(*intermediate, Point(0, 0), model->getCacheTileSize());
-	}
+	MapMotionRaster::paintTile(target, *intermediate, motionRaster.active() ? motionIntermediate.get() : nullptr,
+		model->getCacheTileSize(), [&](Canvas & canvas) { mapRenderer->renderTile(*context, canvas, coordinates, true); });
 
 	if(context->filterGrayscale())
 		target.applyGrayscale();
@@ -213,6 +234,16 @@ void MapViewCache::updateTile(const std::shared_ptr<IMapRendererContext> & conte
 	if(memoryDeferred)
 		oldCacheEntry.placeholderRetryAt = now + std::chrono::milliseconds(250);
 	tilesUpToDate[cacheX][cacheY] = false;
+}
+
+void MapViewCache::setViewMotion(bool activeFrame, bool animationMoving, bool holdBetweenSteps)
+{
+	const bool enabled = motionRasterEnabled && motionRasterAvailable && activeFrame
+		&& ENGINE->screenHandler().getScalingFactor() > 1;
+	if (motionRaster.update(enabled, animationMoving, std::chrono::steady_clock::now(), holdBetweenSteps))
+	{
+		invalidateRasterQuality();
+	}
 }
 
 void MapViewCache::update(const std::shared_ptr<IMapRendererContext> & context)

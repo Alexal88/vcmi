@@ -102,6 +102,7 @@ public:
 	MapViewController(std::shared_ptr<MapViewModel> model, std::shared_ptr<MapViewCache> view);
 
 	std::shared_ptr<IMapRendererContext> getContext() const;
+	bool hasMovementAnimation() const { return movementContext != nullptr; }
 
 	void setViewCenter(const int3 & position);
 	void setViewCenter(const Point & position, int level);

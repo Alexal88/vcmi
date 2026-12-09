@@ -64,6 +64,7 @@ class MapView : public BasicMapView
 	const double postSwipeMinimalSpeed = 0.1;
 
 	void postSwipe(uint32_t msPassed);
+	void updateViewMotion(bool drawingMap);
 
 public:
 	void tick(uint32_t msPassed) override;
