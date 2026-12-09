@@ -14,6 +14,8 @@
 
 #include "lib/CConfigHandler.h"
 
+#include <thread>
+
 struct MIX_Audio;
 struct MIX_Track;
 
@@ -26,13 +28,13 @@ private:
 	};
 	using MixChunkPtr = std::unique_ptr<MIX_Audio, MixChunkDeleter>;
 
-	//update volume on configuration change
+	// update volume on configuration change
 	SettingsListener listener;
 	void onVolumeChange(const JsonNode & volumeNode);
 
 	using CachedChunk = std::pair<MixChunkPtr, std::unique_ptr<ui8[]>>;
 
-	/// List of all permanently cached sound chunks
+	/// Rebuildable cached sound chunks; active tracks retain their own SDL references.
 	std::map<AudioPath, CachedChunk> soundChunks;
 
 	/// List of all currently playing chunks that are currently playing
@@ -60,6 +62,7 @@ private:
 	/// Protects access to callbacks member to avoid data races:
 	/// SDL calls sound finished callbacks from audio thread
 	std::mutex mutexCallbacks;
+	const std::thread::id ownerThread = std::this_thread::get_id();
 
 	int ambientDistToVolume(int distance) const;
 	void ambientStopSound(const AudioPath & soundId);
@@ -101,6 +104,7 @@ public:
 	void soundFinishedCallback(int channel) final;
 
 	int ambientGetRange() const final;
+	uint64_t reclaimIdleAudioMemory(uint64_t requestedBytes) final;
 	void ambientUpdateChannels(std::map<AudioPath, int> currentSounds) final;
 	void ambientStopAllChannels() final;
 };
