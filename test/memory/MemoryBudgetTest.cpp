@@ -71,4 +71,17 @@ TEST_F(MemoryBudgetTest, calibratedMissingStaleAndFutureSamplesDenyWithoutChargi
 	EXPECT_EQ(budget.observe().pendingBytes, 0);
 }
 
+TEST_F(MemoryBudgetTest, LowYieldBackoffAllowsEmergencyReclamation)
+{
+	MemoryReclaimer renderer([](uint64_t) { return 1; }, 100ms, 500ms);
+	EXPECT_EQ(budget.reclaim(renderer, 200, false), 1);
+	now += 100ms;
+	EXPECT_EQ(budget.reclaim(renderer, 200, false), 0);
+	EXPECT_EQ(budget.tryReserve(200).admission(), MemoryAdmission::Denied);
+	now += 400ms;
+	EXPECT_EQ(budget.reclaim(renderer, 200, false), 1);
+	EXPECT_EQ(budget.reclaim(renderer, 200, true), 1);
+	budget.notifyPressureWarning(true);
+	EXPECT_EQ(budget.reclaim(renderer), 1);
+}
 }
