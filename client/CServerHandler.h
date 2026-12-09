@@ -21,6 +21,10 @@
 #include "../lib/mapping/ScenarioList.h"
 #include "../lib/gameState/GameStatistics.h"
 
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+
 class GameConnection;
 class PlayerColor;
 struct StartInfo;
@@ -135,6 +139,10 @@ class CServerHandler final : public IServerAPI, public LobbyInfo, public INetwor
 	std::string fileToSelectAfterReload;
 
 	std::atomic<EClientState> state;
+	std::atomic<bool> gameplayRetiring = false;
+	std::atomic<unsigned int> activeGameplayPackCallbacks = 0;
+	std::mutex gameplayPackCallbacksMutex;
+	std::condition_variable gameplayPackCallbacksCondition;
 	bool lobbyPreviewMode = false;
 	std::function<void()> onLobbyPreviewJoin;
 
@@ -157,6 +165,7 @@ class CServerHandler final : public IServerAPI, public LobbyInfo, public INetwor
 
 	/// Stops replay and interfaces of the running game, they still exist afterwards
 	void stopGameplay();
+	void waitForGameplayPackCallbacks();
 	/// Destroys interfaces and game state of a stopped game
 	void destroyGameplay();
 	/// Ends won scenario of an unfinished campaign, keeping the connection for the lobby of the next scenario
@@ -207,6 +216,8 @@ public:
 	GameChatHandler & getGameChat();
 	GlobalLobbyClient & getGlobalLobby();
 	INetworkHandler & getNetworkHandler();
+	/// Queue work for the current game. The caller holds the interface mutex.
+	void postGameplayTask(std::function<void(std::unique_lock<std::mutex> &)> task);
 
 	// Helpers for lobby state access
 	std::set<PlayerColor> getHumanColors();
@@ -269,7 +280,7 @@ public:
 	void quickLoadGame() const;
 	void showHighScoresAndEndGameplay(PlayerColor player, bool victory, const StatisticDataSet & statistic);
 	void stopNetwork();
-	void waitForNetworkThread();
+	void waitForNetworkThread(bool interfaceMutexHeld = true);
 	void endNetwork();
 	void endGameplay();
 	void restartGameplay();
