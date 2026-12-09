@@ -10,6 +10,7 @@
 #pragma once
 
 #include "IMapRendererObserver.h"
+#include "MapAnimationCompletion.h"
 #include "../../lib/ConditionalWait.h"
 #include "../../lib/Point.h"
 
@@ -94,6 +95,8 @@ private:
 
 	void resetContext();
 	void updateState();
+	void finishRenderedAnimations();
+	MapAnimationCompletion animationCompletion;
 
 public:
 	MapViewController(std::shared_ptr<MapViewModel> model, std::shared_ptr<MapViewCache> view);

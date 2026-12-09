@@ -228,6 +228,10 @@ void MapViewController::updateState()
 {
 	if(adventureContext)
 	{
+#ifdef VCMI_IOS
+		state->ambientAnimationClock.update(adventureContext->animationTime, true,
+			movementContext != nullptr || GAME->interface()->isHeroMoving());
+#endif
 		// gosolo borrows the spectator interface without granting vision the player did not have
 		adventureContext->settingsSessionSpectate = settings["session"]["spectate"].Bool() && !settings["session"]["spectate-own-vision"].Bool();
 		adventureContext->settingsAdventureObjectAnimation = settings["adventure"]["objectAnimation"].Bool();
@@ -242,6 +246,11 @@ void MapViewController::updateState()
 }
 
 void MapViewController::afterRender()
+{
+	animationCompletion.run([this]() { finishRenderedAnimations(); });
+}
+
+void MapViewController::finishRenderedAnimations()
 {
 	if(movementContext)
 	{
