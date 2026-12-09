@@ -38,6 +38,7 @@
 #include "../lib/texts/MetaString.h"
 #include "../lib/callback/CCallback.h"
 #include "../lib/filesystem/SavegamePath.h"
+#include "../lib/memory/MemoryBudget.h"
 #include "../lib/texts/CGeneralTextHandler.h"
 
 std::unique_ptr<GameInstance> GAME = nullptr;
@@ -84,7 +85,9 @@ std::shared_ptr<CMainMenu> GameInstance::mainmenu()
 		return nullptr;
 
 	if (!mainMenuInstance)
+	{
 		mainMenuInstance = std::make_shared<CMainMenu>();
+	}
 
 	return mainMenuInstance;
 }
@@ -180,7 +183,7 @@ void GameInstance::setInterfaceInstance(CPlayerInterface * ptr)
 
 void GameInstance::onGlobalLobbyInterfaceActivated()
 {
-	if(ENGINE->isDemoData())
+	if(frameRenderingSuspended() || ENGINE->isDemoData())
 		return;
 
 	server().getGlobalLobby().activateInterface();
@@ -188,6 +191,45 @@ void GameInstance::onGlobalLobbyInterfaceActivated()
 
 void GameInstance::onUpdate()
 {
+	server().pollLowMemoryRecovery(deferredShutdown.value_or(true));
+	if(frameRenderingSuspended())
+		return;
+	if(deferredShutdown)
+	{
+		const bool ask = *deferredShutdown;
+		deferredShutdown.reset();
+		onShutdownRequested(ask);
+		return;
+	}
+
+#ifdef VCMI_IOS
+	const auto now = LowMemoryRecoveryPolicy::Clock::now();
+	if(now >= nextMemoryRecoverySample)
+	{
+		nextMemoryRecoverySample = now + std::chrono::milliseconds(250);
+		auto & budget = MemoryBudget::instance();
+		const auto memory = budget.observe();
+		const auto headroom = memory.state == MemorySampleState::Valid
+			? memory.sample.headroom.bytes : std::nullopt;
+		const auto battleReserve = CPlayerInterface::battleInt && memory.calibratedLimitBytes ? memory.reserveBytes : 0;
+		if(lowMemoryRecovery.needsRecovery(headroom, now, battleReserve) && server().canRecoverFromLowMemory())
+		{
+			// A routine scan can be cooling down or have run before the last GPU releases.
+			const auto requested = memory.reserveBytes > *headroom ? memory.reserveBytes - *headroom : 0;
+			ENGINE->renderHandler().reclaimProcessMemory(requested);
+			const auto after = budget.observe();
+			const auto remaining = after.state == MemorySampleState::Valid
+				? after.sample.headroom.bytes : std::nullopt;
+			const bool stillLow = lowMemoryRecovery.needsRecovery(remaining, LowMemoryRecoveryPolicy::Clock::now(), battleReserve);
+			if(stillLow && server().requestLowMemoryRecovery())
+			{
+				lowMemoryRecovery.recoveryStarted();
+				return;
+			}
+		}
+	}
+#endif
+
 	// main menu with nothing above it: lobby, game, epilogue and their message windows are gone
 	if (librariesInstance->isReturnRequested() && mainMenuInstance && ENGINE->windows().isTopWindow(mainMenuInstance->menu) && !serverInstance->logicConnection)
 		returnToHomeLibrary();
@@ -198,6 +240,8 @@ void GameInstance::onUpdate()
 
 bool GameInstance::capturedAllEvents()
 {
+	if(frameRenderingSuspended())
+		return true;
 	// a replay animates constantly, which would otherwise swallow every event and make the
 	// abort button unreachable. Nothing can be disturbed - the replayed game is a throw-away copy.
 	if (serverInstance && serverInstance->isReplayActive())
@@ -207,6 +251,11 @@ bool GameInstance::capturedAllEvents()
 		return interfaceInstance->capturedAllEvents();
 	else
 		return false;
+}
+
+bool GameInstance::frameRenderingSuspended() const
+{
+	return serverInstance && serverInstance->isLowMemoryRecoveryActive();
 }
 
 bool GameInstance::wantsFrameRendered()
@@ -239,6 +288,11 @@ void GameInstance::returnToHomeLibrary()
 
 void GameInstance::onShutdownRequested(bool ask)
 {
+	if(frameRenderingSuspended())
+	{
+		deferredShutdown = deferredShutdown.value_or(true) && ask;
+		return;
+	}
 	if(!ENGINE)
 	{
 		if(server().client)
@@ -247,7 +301,15 @@ void GameInstance::onShutdownRequested(bool ask)
 		return;
 	}
 
-	auto doQuit = [](){ throw GameShutdownException(); };
+	auto doQuit = [this]()
+	{
+		if(frameRenderingSuspended())
+		{
+			deferredShutdown = false;
+			return;
+		}
+		throw GameShutdownException();
+	};
 
 	if(!ask)
 		doQuit();
@@ -267,6 +329,8 @@ void GameInstance::onAppPaused()
 
 void GameInstance::pauseAutoSave()
 {
+	if(frameRenderingSuspended())
+		return;
 	logGlobal->info("Received pause save game request");
 	if(!GAME->interface() || !GAME->interface()->cb)
 	{

@@ -133,13 +133,14 @@ void GameEngine::fakeMouseMove()
 		}
 
 		lastFrameRendered = now;
-		updateFrame();
-		screenHandlerInstance->presentScreenTexture();
+		const bool assembledFrame = updateFrame();
+		if(assembledFrame)
+			screenHandlerInstance->presentScreenTexture();
 		framerate().framerateDelay(); // holds a constant FPS
 	}
 }
 
-void GameEngine::updateFrame()
+bool GameEngine::updateFrame()
 {
 	std::scoped_lock interfaceLock(ENGINE->interfaceMutex);
 
@@ -149,6 +150,14 @@ void GameEngine::updateFrame()
 	engineUser->onUpdate();
 
 	handleEvents();
+	if(engineUser->frameRenderingSuspended())
+		return false;
+	if(deferredScreenResize)
+	{
+		const auto [resolutionChanged, windowResized] = *deferredScreenResize;
+		deferredScreenResize.reset();
+		onScreenResize(resolutionChanged, windowResized);
+	}
 
 	// before the redraw, so that a window that was only covered can reclaim its layer
 	screenHandlerInstance->clearReleasedLayers();
@@ -162,6 +171,7 @@ void GameEngine::updateFrame()
 
 	windows().onFrameRendered();
 	ENGINE->cursor().update();
+	return true;
 }
 
 GameEngine::~GameEngine()
@@ -320,6 +330,14 @@ void GameEngine::setStatusbar(const std::shared_ptr<IStatusBar> & newStatusBar)
 
 void GameEngine::onScreenResize(bool resolutionChanged, bool windowResized)
 {
+	if(engineUser && engineUser->frameRenderingSuspended())
+	{
+		auto & deferred = deferredScreenResize ? *deferredScreenResize : deferredScreenResize.emplace(false, false);
+		deferred.first |= resolutionChanged;
+		deferred.second |= windowResized;
+		return;
+	}
+
 	if(resolutionChanged)
 		if(!screenHandler().onScreenResize(windowResized))
 			return;

@@ -9,11 +9,38 @@
 #include "StdInc.h"
 
 #include "lib/memory/MemoryBudget.h"
+#include "client/LowMemoryRecoveryPolicy.h"
 
 namespace
 {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
+
+TEST(LowMemoryRecoveryPolicyTest, RequiresSustainedLowHeadroomAfterReclamation)
+{
+	constexpr uint64_t mib = 1024 * 1024;
+	LowMemoryRecoveryPolicy policy;
+	const Clock::time_point start{1s};
+	EXPECT_FALSE(policy.needsRecovery(31 * mib, start));
+	EXPECT_FALSE(policy.needsRecovery(31 * mib, start + 250ms));
+	EXPECT_FALSE(policy.needsRecovery(31 * mib, start + 500ms));
+	EXPECT_FALSE(policy.needsRecovery(31 * mib, start + 750ms));
+	EXPECT_TRUE(policy.needsRecovery(31 * mib, start + 1s));
+}
+
+TEST(LowMemoryRecoveryPolicyTest, ImmediateCriticalRecoveryIsLatchedUntilMemoryReturns)
+{
+	constexpr uint64_t mib = 1024 * 1024;
+	LowMemoryRecoveryPolicy policy;
+	const Clock::time_point start{1s};
+	EXPECT_TRUE(policy.needsRecovery(10 * mib, start));
+	policy.recoveryStarted();
+	EXPECT_FALSE(policy.needsRecovery(10 * mib, start + 250ms));
+	EXPECT_FALSE(policy.needsRecovery(45 * mib, start + 500ms));
+	EXPECT_FALSE(policy.needsRecovery(10 * mib, start + 750ms));
+	EXPECT_FALSE(policy.needsRecovery(64 * mib, start + 1s));
+	EXPECT_TRUE(policy.needsRecovery(10 * mib, start + 1250ms));
+}
 
 class MemoryBudgetTest : public ::testing::Test
 {

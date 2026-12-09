@@ -428,6 +428,7 @@ int main(int argc, char * argv[])
 
 				if(headless && GAME->server().client)
 					GAME->server().endGameplay();
+				GAME->server().drainLowMemoryRecoveryForShutdown();
 				GAME->server().endNetwork();
 				if(!headless)
 				{
