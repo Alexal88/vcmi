@@ -12,6 +12,10 @@
 
 #include <SDL3/SDL_cpuinfo.h>
 
+#ifdef VCMI_APPLE
+#include <malloc/malloc.h>
+#endif
+
 #include "SDLImage.h"
 #include "ScalableImage.h"
 #include "FontChain.h"
@@ -26,6 +30,8 @@
 #include "render/Colors.h"
 #include "render/ColorFilter.h"
 #include "IScreenHandler.h"
+#include "../media/CSoundHandler.h"
+#include "media/ISoundPlayer.h"
 #include "render/hdEdition/HdImageLoader.h"
 
 #include "lib/AsyncRunner.h"
@@ -87,6 +93,13 @@ void RenderHandler::reclaimEvictedAssets()
 	if(preloadingPaletteFrames.load())
 		return;
 	retainedAssets.beginFrame();
+	const auto now = std::chrono::steady_clock::now();
+	if(now - lastProcessMemoryPoll >= std::chrono::milliseconds(250))
+	{
+		lastProcessMemoryPoll = now;
+		processReclaimer->notifyReclaimableChange();
+		prepareImageAllocation(0);
+	}
 	retainedAssets.reclaimEvicted([](const auto & asset)
 	{
 		if(auto image = std::dynamic_pointer_cast<ScalableImageShared>(asset);
@@ -97,9 +110,137 @@ void RenderHandler::reclaimEvictedAssets()
 	});
 }
 
+uint64_t RenderHandler::reclaimProcessMemory(uint64_t requestedBytes)
+{
+	return reclaimProcessMemory(requestedBytes, true);
+}
+
+uint64_t RenderHandler::reclaimProcessMemory(uint64_t requestedBytes, bool includeRecentImages)
+{
+	assert(std::this_thread::get_id() == ownerThread);
+	const auto eligible = [](const std::shared_ptr<ICacheableAsset> & asset)
+	{
+		auto image = std::dynamic_pointer_cast<ScalableImageShared>(asset);
+		return image && !image->permanent && !image->preparingImages.load() && !image->hasLoadingVariants();
+	};
+	const auto trim = [&eligible](const std::shared_ptr<ICacheableAsset> & asset) -> uint64_t
+	{
+		if(!eligible(asset))
+			return 0;
+		auto image = std::static_pointer_cast<ScalableImageShared>(asset);
+		const auto before = image->bytesUsed();
+		image->releaseMemory();
+		const auto after = image->bytesUsed();
+		return before > after ? before - after : 0;
+	};
+	const auto textBytes = GpuResources::get().textCache().reclaimMemory(requestedBytes);
+	uint64_t released = textBytes;
+	if(!requestedBytes || released < requestedBytes)
+	{
+		// Decoded frames own their pixels. Releasing a cache-only DEF does not evict them.
+		released += retainedAssets.reclaimForPressure(requestedBytes ? requestedBytes - released : 0,
+			[](const auto & asset) { return dynamic_cast<const CDefFile *>(asset.get()) != nullptr; },
+			[](const auto &) {});
+	}
+	if(!requestedBytes || released < requestedBytes)
+		released += retainedAssets.reclaimForPressure(requestedBytes ? requestedBytes - released : 0, eligible, trim, includeRecentImages);
+	if(includeRecentImages && (!requestedBytes || released < requestedBytes))
+	{
+		std::lock_guard lock(imageCacheMutex);
+		for(const auto & entry : imageFiles)
+		{
+			if(auto image = entry.second.lock())
+				released += trim(image);
+			if(requestedBytes && released >= requestedBytes)
+				break;
+		}
+	}
+	if(auto * sound = ENGINE ? ENGINE->soundIfInitialized() : nullptr; sound && (!requestedBytes || released < requestedBytes))
+		released += sound->reclaimIdleAudioMemory(requestedBytes ? requestedBytes - released : 0);
+	if(includeRecentImages)
+		retainedAssets.reclaimEvicted([](const auto & asset)
+		{
+			if(auto image = std::dynamic_pointer_cast<ScalableImageShared>(asset);
+				image && (image->preparingImages.load() || image->hasLoadingVariants()))
+				return false;
+			asset->releaseMemory();
+			return true;
+		});
+	GpuResources::get().processPendingTextureDestruction();
+#ifdef VCMI_APPLE
+	malloc_zone_pressure_relief(nullptr, 0);
+#endif
+	return released;
+}
+
+void RenderHandler::prepareImageAllocation(uint64_t bytes, bool requiredAllocation)
+{
+	if(std::this_thread::get_id() != ownerThread || preloadingPaletteFrames.load())
+		return;
+	auto & budget = MemoryBudget::instance();
+	const auto before = budget.observe();
+#ifdef VCMI_IOS
+	const auto previous = requiredImageAllocationBytes;
+	const auto restore = vstd::makeScopeGuard([&] { requiredImageAllocationBytes = previous; });
+	requiredImageAllocationBytes = requiredAllocation ? bytes : 0;
+#endif
+	const auto released = budget.reclaim(*processReclaimer, bytes, requiredAllocation);
+	if(before.pressureWarning && released)
+		budget.acknowledgePressureWarning(before.warningEpoch);
+}
+
+MemoryBudget::Reservation RenderHandler::reserveImageMemory(uint64_t bytes)
+{
+	auto & budget = MemoryBudget::instance();
+	auto reservation = budget.tryReserve(bytes);
+	if(reservation.admission() == MemoryAdmission::Denied)
+	{
+		if(std::this_thread::get_id() != ownerThread)
+			budget.notifyPressureWarning();
+		prepareImageAllocation(bytes, false);
+		reservation = budget.tryReserve(bytes);
+	}
+#ifdef VCMI_IOS
+	if(reservation.admission() != MemoryAdmission::Granted)
+		return {};
+#endif
+	return reservation;
+}
+
 RenderHandler::RenderHandler()
 	:assetGenerator(std::make_unique<AssetGenerator>())
 {
+	// On older iPads, optional images may request many scans during a single input event.
+#ifdef VCMI_IOS
+	constexpr std::chrono::milliseconds reclaimInterval(100);
+	constexpr std::chrono::milliseconds lowYieldInterval(500);
+#else
+	constexpr std::chrono::milliseconds reclaimInterval(0);
+	constexpr std::chrono::milliseconds lowYieldInterval(0);
+#endif
+	processReclaimer = std::make_unique<MemoryReclaimer>([this](uint64_t bytes)
+	{
+#ifdef VCMI_IOS
+		// Sample inside the callback so a system warning delivered during admission can take priority.
+		const auto pressure = MemoryBudget::instance().observe();
+		const bool systemWarning = pressure.pressureWarning && pressure.systemWarningEpoch > lastScannedSystemWarning;
+		bool includeRecentImages = true;
+		if(pressure.state == MemorySampleState::Valid && pressure.sample.headroom.bytes)
+		{
+			const auto headroom = *pressure.sample.headroom.bytes;
+			const auto remaining = headroom - std::min(pressure.pendingBytes, headroom);
+			const auto available = remaining - std::min(pressure.reserveBytes, remaining);
+			includeRecentImages = systemWarning || remaining <= pressure.reserveBytes / 2
+				|| requiredImageAllocationBytes > available;
+		}
+		const auto released = reclaimProcessMemory(bytes, includeRecentImages);
+		if(systemWarning)
+			lastScannedSystemWarning = pressure.systemWarningEpoch;
+		return released;
+#else
+		return reclaimProcessMemory(bytes);
+#endif
+	}, reclaimInterval, lowYieldInterval);
 	const size_t budget = assetCacheBudget();
 
 	retainedAssets.setBudget(budget);
@@ -341,6 +482,7 @@ std::shared_ptr<ScalableImageShared> RenderHandler::loadImageImpl(const ImageLoc
 		}
 	}
 
+	prepareImageAllocation(0);
 	auto sdlImage = loadImageFromFileUncached(locator);
 	auto scaledImage = std::make_shared<ScalableImageShared>(locator, sdlImage);
 

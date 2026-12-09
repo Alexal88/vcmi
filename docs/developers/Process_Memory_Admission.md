@@ -1,6 +1,6 @@
 # Process memory on iOS
 
-`MemoryBudget` checks available memory before optional image work. Each reservation counts against concurrent requests until its owner releases it.
+`MemoryBudget` checks available memory before optional image work. Each reservation counts against concurrent requests until its owner releases it. The renderer can reclaim idle [cached assets](SDL3_Asset_Cache.md), text textures, DDS sheets and sounds on the render thread. A refused upscale can use the native image until a later retry.
 
 ## Device calibration
 
