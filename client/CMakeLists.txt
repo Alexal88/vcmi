@@ -425,6 +425,7 @@ set(vcmiclientcommon_HEADERS
 	CPlayerInterface.h
 	GameEngine.h
 	MemoryBudgetSetup.h
+	LowMemoryRecoveryPolicy.h
 	GameEngineUser.h
 	ClientLibraries.h
 	GameInstance.h

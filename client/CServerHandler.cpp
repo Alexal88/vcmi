@@ -607,8 +607,7 @@ void CServerHandler::sendClientConnecting() const
 
 void CServerHandler::sendClientDisconnecting()
 {
-	// FIXME: This is workaround needed to make sure client not trying to sent anything to non existed server
-	if(getState() == EClientState::DISCONNECTING)
+	if (getState() == EClientState::DISCONNECTING && !lowMemoryRecoveryActive)
 	{
 		assert(0);
 		return;
@@ -988,6 +987,86 @@ void CServerHandler::waitForGameplayPackCallbacks()
 	else
 	{
 		wait();
+	}
+}
+
+bool CServerHandler::canRecoverFromLowMemory()
+{
+	if (lowMemoryRecoveryActive.load(std::memory_order_acquire) || !client || !client->gameStatePtr())
+		return false;
+
+	if (getState() != EClientState::GAMEPLAY || serverMode != EServerMode::LOCAL || !isServerLocal() || !logicConnection || !networkConnection)
+		return false;
+
+	const auto mode = getLoadMode();
+	return mode == ELoadMode::SINGLE || mode == ELoadMode::CAMPAIGN || mode == ELoadMode::TUTORIAL;
+}
+
+bool CServerHandler::requestLowMemoryRecovery()
+{
+	if (!canRecoverFromLowMemory())
+		return false;
+
+	recoveryLoadMode = getLoadMode();
+	lowMemoryRecoveryActive = true;
+	gameplayRetiring = true;
+	setState(EClientState::DISCONNECTING);
+	client->endNetwork();
+	client->finishGameplay();
+	if (gameplayReplayer)
+		gameplayReplayer->requestStop();
+
+	logGlobal->warn("Low memory: retiring the current game to the load selection; no save will be changed or loaded automatically");
+	return true;
+}
+
+bool CServerHandler::isLowMemoryRecoveryActive() const
+{
+	return lowMemoryRecoveryActive.load(std::memory_order_acquire);
+}
+
+bool CServerHandler::pollLowMemoryRecovery(bool openLoadScreen)
+{
+	if (!isLowMemoryRecoveryActive())
+		return false;
+
+	if (activeGameplayPackCallbacks.load(std::memory_order_acquire) != 0)
+		return true;
+	if (gameplayReplayer && gameplayReplayer->isActive())
+		return true;
+
+	completeLowMemoryRecovery(openLoadScreen);
+	return false;
+}
+
+void CServerHandler::completeLowMemoryRecovery(bool openLoadScreen)
+{
+	stopGameplay();
+	sendClientDisconnecting();
+	destroyGameplay();
+
+	lowMemoryRecoveryActive = false;
+	if (openLoadScreen)
+	{
+		showMainMenu();
+		CMainMenu::openLobby(ESelectionScreen::loadGame, true, {}, recoveryLoadMode, false);
+	}
+	logGlobal->info("Low-memory recovery retired gameplay; waiting for the player to choose a save");
+}
+
+void CServerHandler::drainLowMemoryRecoveryForShutdown()
+{
+	while (pollLowMemoryRecovery(false))
+	{
+		if (ENGINE)
+		{
+			auto unlockInterface = vstd::makeUnlockGuard(ENGINE->interfaceMutex);
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
+		else
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		}
 	}
 }
 
