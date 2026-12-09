@@ -81,6 +81,32 @@ TEST_F(SaveFileTest, truncatedFileIsRejected)
 	EXPECT_THROW(CLoadFile loader(saveFile), std::runtime_error);
 }
 
+TEST_F(SaveFileTest, storedGameChunkUsesExistingContainerAndChecksum)
+{
+	CSaveFile save;
+	save.addChunk(SaveFileFormat::CHUNK_METADATA, metadata);
+	const auto visit = CSaveFile::compressionForSave(true, true, false);
+	ASSERT_EQ(visit.game, CSaveFile::Compression::Stored);
+	save.addChunk(SaveFileFormat::CHUNK_HEADER, header, visit.header);
+	save.addChunk(SaveFileFormat::CHUNK_GAMESTATE, gameState, visit.game);
+	save.write(saveFile);
+
+	EXPECT_EQ(CLoadFile::readVersion(saveFile), ESerializationVersion::CURRENT);
+	{
+		CLoadFile loader(saveFile);
+		EXPECT_EQ(loader.readChunk(SaveFileFormat::CHUNK_GAMESTATE), gameState);
+		EXPECT_EQ(loader.readChunk(SaveFileFormat::CHUNK_METADATA), metadata);
+		EXPECT_EQ(loader.readChunk(SaveFileFormat::CHUNK_HEADER), header);
+	}
+
+	auto content = readSaveFile();
+	ASSERT_GT(content.size(), gameState.size());
+	content.back() ^= 0x55;
+	writeSaveFile(content);
+	CLoadFile damaged(saveFile);
+	EXPECT_THROW(damaged.readChunk(SaveFileFormat::CHUNK_GAMESTATE), std::runtime_error);
+}
+
 TEST_F(SaveFileTest, dataAfterLastChunkIsRejected)
 {
 	auto content = readSaveFile();
