@@ -492,6 +492,11 @@ EAdventureState AdventureMapInterface::getState() const
 	return shortcuts->getState();
 }
 
+bool AdventureMapInterface::isEnemyTurn() const
+{
+	return getState() == EAdventureState::AI_PLAYER_TURN;
+}
+
 void AdventureMapInterface::setState(EAdventureState state)
 {
 	shortcuts->setState(state);
