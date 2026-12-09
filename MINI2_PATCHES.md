@@ -1,8 +1,18 @@
 # VCMI on iPad mini 2 · Patch guide
 
+**Patch series and device testing** · [Aleksei (@Alexal88)](https://github.com/Alexal88)
+
+**Feedback** · [alexal1988@gmail.com](mailto:alexal1988@gmail.com)
+
 A 1 GiB iPad mini 2 running iOS 12.5.8 ran out of process memory loading a 180 × 180 two-level HotA campaign map. The original device investigation covered loading, adventure map movement, AI turns, combat and saving. This fork separates the changes for review and reuse. An AI coding agent assisted with implementation.
 
 **[Browse the 34 VCMI commits](https://github.com/Alexal88/vcmi/commits/mini2/series) · [Combined source](https://github.com/Alexal88/vcmi/tree/9face486248b08156f06fcf8fe66daf172985231) · [SDL_ttf change](https://github.com/Alexal88/SDL_ttf/commit/acb409fedff74c78abe453faa1b02133d6e191d5) · [Device field notes](https://github.com/Alexal88/vcmi/blob/9405b4e77429a02407f4fb55b272a858de150d70/docs/developers/iOS_Mini_2_Field_Test.md)**
+
+## Attribution and licensing
+
+The original text of this guide is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). When sharing it or an adaptation, credit **Aleksei (@Alexal88)**, link to [this guide](https://github.com/Alexal88/vcmi/blob/mini2/index/MINI2_PATCHES.md) and the license, and indicate any changes.
+
+The VCMI patches retain the project's [GNU GPL v2 or later](license.txt) terms. The [SDL_ttf code](https://github.com/Alexal88/SDL_ttf/blob/86e8177136780a014fc66f2d9dc5553fb00f4284/LICENSE.txt) retains its zlib license. If you port or squash a patch, please credit **Aleksei (@Alexal88)** and link to the original commit. This request adds no license condition to the code.
 
 ## How to use this guide
 
