@@ -20,6 +20,7 @@
 #include "../client/CPlayerInterface.h"
 #include "../client/CServerHandler.h"
 #include "../client/GameEngine.h"
+#include "../client/MemoryBudgetSetup.h"
 #include "../client/GameInstance.h"
 #include "../client/gui/WindowHandler.h"
 #include "../client/mainmenu/CMainMenu.h"
@@ -318,6 +319,7 @@ int main(int argc, char * argv[])
 			if(library->getGameDataMode() == GameLibrary::GameDataMode::ROE)
 				handleFatalError("Heroes III: Restoration of Erathia (including HD Edition) data files are not supported!", false);
 
+			configureProcessMemoryBudget();
 			ENGINE = std::make_unique<GameEngine>();
 		}
 
