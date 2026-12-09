@@ -10,6 +10,8 @@
 #include "StdInc.h"
 #include "BattleInterface.h"
 
+#include <mutex>
+
 #include "BattleActionsController.h"
 #include "BattleAnimationClasses.h"
 #include "BattleConsole.h"
@@ -794,10 +796,8 @@ void BattleInterface::startAutofighting()
 	curInt->isAutoFightOn = true;
 
 	// Runs on network thread so that the AI never runs concurrently with packs of this battle
-	auto task = [curInt = curInt, battleID = battleID, army1 = army1, army2 = army2, hero1 = attackingHeroInstance, hero2 = defendingHeroInstance, side = getBattle()->battleGetMySide()]()
+	auto task = [curInt = curInt, battleID = battleID, army1 = army1, army2 = army2, hero1 = attackingHeroInstance, hero2 = defendingHeroInstance, side = getBattle()->battleGetMySide()](std::unique_lock<std::mutex> & interfaceLock)
 	{
-		std::unique_lock interfaceLock(ENGINE->interfaceMutex);
-
 		// battle may have ended before this task ran
 		if(curInt->autofightingAI || !curInt->cb->getActiveBattles().count(battleID))
 			return;
@@ -823,7 +823,7 @@ void BattleInterface::startAutofighting()
 		// otherwise enemy is acting, AI will be activated via CPlayerInterface::activeStack
 	};
 
-	GAME->server().getNetworkHandler().post(task);
+	GAME->server().postGameplayTask(std::move(task));
 }
 
 void BattleInterface::castThisSpell(SpellID spellID)
