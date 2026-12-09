@@ -247,7 +247,9 @@ void CVideoInstance::prepareOutput(float scaleFactor, bool useTextureOutput)
 		// dimensions while drawing. Scaling here instead would make swscale filter every pixel
 		// of the enlarged frame on the CPU, once per frame - at an upscaling factor of two that
 		// is four times the work for a result the GPU produces for free.
-		textureRGB = SDL_CreateTexture(GpuResources::get().renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, nativeSize.x, nativeSize.y);
+		auto & gpu = GpuResources::get();
+		textureRGB = gpu.registerTexture(SDL_CreateTexture(gpu.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, nativeSize.x, nativeSize.y));
+		textureGeneration = gpu.generation();
 
 		if (textureRGB == nullptr)
 			logGlobal->warn("Failed to create video texture, falling back to software: %s", SDL_GetError());
@@ -351,7 +353,7 @@ bool CVideoInstance::loadNextFrame()
 
 	sws_scale(sws, frame->data, frame->linesize, 0, getCodecContext()->height, data, linesize);
 
-	if(textureRGB)
+	if(textureRGB && textureGeneration == GpuResources::get().generation())
 		SDL_UpdateTexture(textureRGB, nullptr, data[0], linesize[0]);
 	if(surface)
 		memcpy(surface->pixels, data[0], pic_bytes);
@@ -379,7 +381,7 @@ CVideoInstance::CVideoInstance()
 CVideoInstance::~CVideoInstance()
 {
 	sws_freeContext(sws);
-	GpuResources::get().destroyTextureDeferred(textureRGB);
+	GpuResources::get().destroyTextureDeferred(textureRGB, textureGeneration);
 	SDL_DestroySurface(surface);
 }
 
@@ -412,7 +414,7 @@ bool CVideoInstance::renderFrame(const Point & position)
 {
 	SDL_Texture * frame = textureRGB;
 
-	if(!frame)
+	if(!frame || textureGeneration != GpuResources::get().generation())
 		return false;
 
 	SDL_FRect destination{ static_cast<float>(position.x), static_cast<float>(position.y),
@@ -426,7 +428,8 @@ void CVideoInstance::show(const Point & position, SDL_Surface * to)
 	if(sws == nullptr)
 		throw std::runtime_error("No video to show!");
 
-	CSDL_Ext::blitSurface(surface, to, position * ENGINE->screenHandler().getScalingFactor());
+	if(surface)
+		CSDL_Ext::blitSurface(surface, to, position * ENGINE->screenHandler().getScalingFactor());
 }
 
 double FFMpegStream::getCurrentFrameEndTime() const

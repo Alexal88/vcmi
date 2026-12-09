@@ -32,7 +32,7 @@ class GpuResources
 
 	/// Raised whenever the renderer is destroyed. Textures remember the value they were created
 	/// under, so a stale one tells its owner the pointer is dangling and must be dropped, not freed.
-	uint32_t rendererGeneration = 1;
+	std::atomic<uint32_t> rendererGeneration{1};
 
 	/// Scratch texture that surface-backed canvases are uploaded through - one per copy would cost
 	/// a GPU allocation and a full upload every time, so a single one is grown and reused.
@@ -42,7 +42,8 @@ class GpuResources
 	uint32_t uploadTextureGeneration = 0;
 
 	std::mutex pendingTextureMutex;
-	std::vector<SDL_Texture *> pendingTextureDestruction;
+	std::set<SDL_Texture *> liveTextures;
+	std::set<SDL_Texture *> pendingTextureDestruction;
 
 	TextTextureCache textTextureCache;
 
@@ -62,9 +63,12 @@ public:
 	/// Upload texture of at least the requested size, or null if it could not be created
 	SDL_Texture * acquireUploadTexture(const Point & size);
 
+	/// Registers a newly created texture on the rendering thread. On allocation failure, destroys it and returns null.
+	SDL_Texture * registerTexture(SDL_Texture * texture);
+
 	/// Queues a texture for destruction on the rendering thread - owners are released on whichever
 	/// thread drops them, and a texture may only be destroyed on the thread that owns the renderer.
-	void destroyTextureDeferred(SDL_Texture * texture);
+	void destroyTextureDeferred(SDL_Texture * texture, uint32_t textureGeneration) noexcept;
 
 	/// Frees what destroyTextureDeferred() collected and returns how many that was.
 	/// Rendering thread only.
