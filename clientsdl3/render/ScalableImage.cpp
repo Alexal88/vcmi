@@ -24,6 +24,7 @@
 #include "CanvasImage.h"
 
 #include "lib/constants/EntityIdentifiers.h"
+#include "lib/ScopeGuard.h"
 
 #include <tbb/parallel_invoke.h>
 
@@ -374,6 +375,8 @@ bool ScalableImageShared::forEachLayer(int scalingFactor, const ScalableImagePar
 
 void ScalableImageShared::draw(SDL_Surface * where, const Point & dest, const Rect * src, const ScalableImageParameters & parameters, int scalingFactor)
 {
+	preparingImages.fetch_add(1);
+	vstd::ScopeGuard preparingGuard([this] { preparingImages.fetch_sub(1); });
 	forEachLayer(scalingFactor, parameters, false,
 		[&](const ImageType & image, const ColorRGBA & color, uint8_t alpha, const ImageFlip &)
 		{
@@ -385,15 +388,18 @@ void ScalableImageShared::draw(SDL_Surface * where, const Point & dest, const Re
 			image->draw(where, parameters.palette, dest, src, color, alpha, locator.layer);
 			return true;
 		});
+	static_cast<RenderHandler &>(ENGINE->renderHandler()).imageDrawn(locator, shared_from_this());
 }
 
 bool ScalableImageShared::drawTexture(SDL_Renderer * renderer, const Point & dest, const Rect * src, const ScalableImageParameters & parameters, int scalingFactor)
 {
+	preparingImages.fetch_add(1);
+	vstd::ScopeGuard preparingGuard([this] { preparingImages.fetch_sub(1); });
 	// mirroring during the draw needs the whole image: a source rectangle would have to be
 	// mirrored along with it, so those keep taking the mirrored copy
 	const bool mirrorWhileDrawing = src == nullptr;
 
-	return forEachLayer(scalingFactor, parameters, mirrorWhileDrawing,
+	const bool drawn = forEachLayer(scalingFactor, parameters, mirrorWhileDrawing,
 		[&](const ImageType & image, const ColorRGBA & color, uint8_t alpha, const ImageFlip & flip)
 		{
 			return image->scaledDrawTexture(renderer, parameters.palette, dimensions() * scalingFactor, dest, src, color, alpha, locator.layer, flip);
@@ -402,6 +408,8 @@ bool ScalableImageShared::drawTexture(SDL_Renderer * renderer, const Point & des
 		{
 			return image->drawTexture(renderer, parameters.palette, dest, src, color, alpha, locator.layer, flip);
 		});
+	static_cast<RenderHandler &>(ENGINE->renderHandler()).imageDrawn(locator, shared_from_this());
+	return drawn;
 }
 
 void ScalableImageShared::setPermanent()
@@ -414,42 +422,70 @@ void ScalableImageShared::releaseMemory()
 	if(permanent)
 		return;
 
-	// The source at scale 1 stays: everything else is generated from it, and dropping it would
-	// turn a rebuild into a file decode. The rest - upscales, mirrored copies, player colours,
-	// grayscale - is what actually weighs, and it can all be made again.
-	std::shared_ptr<const ISharedImage> source = scaled[1].body[0];
-
+	// Native layers are the complete fallback under pressure. Keep their unflipped sources;
+	// higher-resolution variants and mirrored copies can be regenerated.
+	ScaledImage native;
+	native.body[0] = scaled[1].body[0];
+	native.shadow[0] = scaled[1].shadow[0];
+	native.overlay[0] = scaled[1].overlay[0];
+	native.bodyGrayscale[0] = scaled[1].bodyGrayscale[0];
+	native.playerColored = scaled[1].playerColored;
 	for(ScaledImage & variant : scaled)
 		variant = ScaledImage{};
-
-	scaled[1].body[0] = source;
+	scaled[1] = std::move(native);
 	variantsReleased = true;
 }
 
 size_t ScalableImageShared::bytesUsed() const
 {
+	// Preparation may publish sibling slots through TBB. Do not enumerate them during that mutation.
+	if(preparingImages.load() != 0)
+		return measuredBytes.load();
+	// Workers publish surface storage before clearing isLoading(). Keep the last stable size meanwhile.
+	if(hasLoadingVariants())
+		return measuredBytes.load();
 	// an image that cannot be flipped hands out itself for every flip, so the same instance
 	// can sit in several slots - count it once
-	std::set<const ISharedImage *> counted;
+	std::array<const ISharedImage *, scalingSize * (4 * maxFlips + PlayerColor::PLAYER_LIMIT_I + 1)> counted{};
+	size_t count = 0;
 	size_t result = sizeof(ScalableImageShared);
 
-	const auto & account = [&counted, &result](const ImageType & image)
+	const auto & account = [&counted, &count, &result](const ImageType & image)
 	{
-		if(image && counted.insert(image.get()).second)
+		if(image && std::find(counted.begin(), counted.begin() + count, image.get()) == counted.begin() + count)
+		{
+			counted[count++] = image.get();
 			result += image->bytesUsed();
+		}
 	};
 
 	for(const auto & variant : scaled)
 	{
-		for(const auto & group : {variant.shadow, variant.body, variant.overlay, variant.bodyGrayscale})
-			for(const auto & image : group)
+		for(const auto * group : {&variant.shadow, &variant.body, &variant.overlay, &variant.bodyGrayscale})
+			for(const auto & image : *group)
 				account(image);
 
 		for(const auto & image : variant.playerColored)
 			account(image);
 	}
 
+	measuredBytes.store(result);
 	return result;
+}
+
+bool ScalableImageShared::hasLoadingVariants() const
+{
+	for(const auto & variant : scaled)
+	{
+		for(const auto * group : {&variant.shadow, &variant.body, &variant.overlay, &variant.bodyGrayscale})
+			for(const auto & image : *group)
+				if(image && image->isLoading())
+					return true;
+		for(const auto & image : variant.playerColored)
+			if(image && image->isLoading())
+				return true;
+	}
+	return false;
 }
 
 const SDL_Palette * ScalableImageShared::getPalette() const

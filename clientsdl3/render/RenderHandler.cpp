@@ -29,6 +29,7 @@
 
 #include "lib/AsyncRunner.h"
 #include "lib/CConfigHandler.h"
+#include "lib/ScopeGuard.h"
 #include "lib/CThreadHelper.h"
 #include "lib/ExceptionsCommon.h"
 #include "lib/VCMIDirs.h"
@@ -76,8 +77,17 @@ uint32_t RenderHandler::getPlaceholderDrawCount() const
 
 void RenderHandler::reclaimEvictedAssets()
 {
-	for(const auto & asset : retainedAssets.takeEvicted())
+	if(preloadingPaletteFrames.load())
+		return;
+	retainedAssets.beginFrame();
+	retainedAssets.reclaimEvicted([](const auto & asset)
+	{
+		if(auto image = std::dynamic_pointer_cast<ScalableImageShared>(asset);
+			image && (image->preparingImages.load() || image->hasLoadingVariants()))
+			return false;
 		asset->releaseMemory();
+		return true;
+	});
 }
 
 RenderHandler::RenderHandler()
@@ -375,6 +385,8 @@ std::shared_ptr<ISharedImage> RenderHandler::loadImageFromFileUncached(const Ima
 
 void RenderHandler::preloadPaletteShiftedFrames()
 {
+	preloadingPaletteFrames = true;
+	auto preloadGuard = vstd::makeScopeGuard([this] { preloadingPaletteFrames = false; });
 	const auto & tiles = assetGenerator->getPaletteShiftedFrames();
 	std::vector<std::vector<std::shared_ptr<ScalableImageShared>>> loaded(tiles.size());
 
@@ -396,7 +408,12 @@ void RenderHandler::preloadPaletteShiftedFrames()
 		paletteShiftedFrames.insert(paletteShiftedFrames.end(), tile.begin(), tile.end());
 }
 
-void RenderHandler::storeCachedImage(const ImageLocator & locator, std::shared_ptr<ScalableImageShared> image)
+void RenderHandler::imageDrawn(const SharedImageLocator & locator, const std::shared_ptr<ScalableImageShared> & image)
+{
+	retainedAssets.markDrawn(locator, image);
+}
+
+void RenderHandler::storeCachedImage(const SharedImageLocator & locator, std::shared_ptr<ScalableImageShared> image)
 {
 	{
 		std::lock_guard lock(imageCacheMutex);
