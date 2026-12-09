@@ -25,6 +25,14 @@ class HdImageLoader;
 class RenderHandler final : public IRenderHandler
 {
 	friend class ScalableImageShared;
+	friend class SDLImageShared;
+	const std::thread::id ownerThread = std::this_thread::get_id();
+	std::unique_ptr<MemoryReclaimer> processReclaimer;
+	std::chrono::steady_clock::time_point lastProcessMemoryPoll{};
+#ifdef VCMI_IOS
+	uint64_t requiredImageAllocationBytes = 0; ///< Set on the render thread for the synchronous reclaimer call.
+	uint64_t lastScannedSystemWarning = 0;
+#endif
 	std::atomic<bool> preloadingPaletteFrames{false};
 	/// Counts stand-ins required for image upscaling and low-memory admission.
 	static std::atomic<uint32_t> placeholderDraws;
@@ -64,6 +72,7 @@ class RenderHandler final : public IRenderHandler
 	void addImageListEntries(const EntityService * service);
 	void storeCachedImage(const SharedImageLocator & locator, std::shared_ptr<ScalableImageShared> image);
 	void imageDrawn(const SharedImageLocator & locator, const std::shared_ptr<ScalableImageShared> & image);
+	uint64_t reclaimProcessMemory(uint64_t requestedBytes, bool includeRecentImages);
 
 	std::shared_ptr<ScalableImageShared> loadImageImpl(const ImageLocator & config);
 
@@ -77,6 +86,8 @@ class RenderHandler final : public IRenderHandler
 	ImageLocator getLocatorForAnimationFrame(const AnimationPath & path, int frame, int group, int scaling, EImageBlitMode mode);
 
 	int getScalingFactor() const;
+	void prepareImageAllocation(uint64_t bytes, bool requiredAllocation = true);
+	MemoryBudget::Reservation reserveImageMemory(uint64_t bytes);
 
 public:
 	static void notifyPlaceholderDrawn();
@@ -84,6 +95,7 @@ public:
 	PlaceholderDrawCounts getPlaceholderDrawCount() const override;
 
 	void reclaimEvictedAssets() override;
+	uint64_t reclaimProcessMemory(uint64_t requestedBytes) override;
 
 	RenderHandler();
 	~RenderHandler();

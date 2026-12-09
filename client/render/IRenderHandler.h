@@ -71,4 +71,7 @@ public:
 	/// Hands assets the memory cache gave up back what they can rebuild. Rendering thread only,
 	/// since freeing an image touches the same data a draw would read.
 	virtual void reclaimEvictedAssets() {}
+
+	/// Reclaims idle assets immediately on the render thread before retiring a local game.
+	virtual uint64_t reclaimProcessMemory(uint64_t) { return 0; }
 };
